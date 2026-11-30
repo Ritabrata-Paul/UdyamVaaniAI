@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import {
@@ -248,9 +249,9 @@ export default function Workspace({ demo = false }: {demo?:boolean}) {
   return <PortalLanguage.Provider value={language}><div className={showNavigation?"app-shell":"app-shell guest-shell"} lang={locale} dir={direction}>
     <a className="skip" href="#main">{t("Skip to content")}</a>
     {showNavigation&&<aside className={"sidebar "+(menu?"is-open":"")}>
-      <button className="brand" onClick={()=>show("overview")} aria-label={t("UdyamVaani overview")}>
+      <Link className="brand" href="/" aria-label="UdyamVaani AI">
         {brandIcon}<span>{brandName}<small>{t("Merchant workspace")}</small></span>
-      </button>
+      </Link>
       <nav aria-label={t("Main navigation")} className="nav">
         {groups.map(group=><div key={group.label} className="nav-group">
           <p>{copy[group.label]}</p>
@@ -269,7 +270,7 @@ export default function Workspace({ demo = false }: {demo?:boolean}) {
       <header className="topbar">
         {showNavigation?<div className="top-start"><button className="icon-button mobile-menu" aria-label={t("Open menu")} onClick={()=>setMenu(true)}><Menu size={22}/></button>
           <div className="crumb"><span>{demo?copy.demo:t("Workspace")}</span><i/> <b>{copy[view]}</b></div></div>
-          :<a className="brand" href="/">{brandIcon}{brandName}</a>}
+          :<Link className="brand" href="/">{brandIcon}{brandName}</Link>}
         <div className="top-actions">
           <label className="select-wrap lang-select" title={copy.language}><Globe2 size={17}/><select aria-label={copy.language} value={language} onChange={e=>lang(e.target.value)}>
           {languages.map(([id,name,native])=><option key={id} value={id}>{id==="en"?name:native+" · "+name}</option>)}</select><ChevronDown size={15}/></label>

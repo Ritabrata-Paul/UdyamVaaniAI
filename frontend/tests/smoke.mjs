@@ -37,6 +37,9 @@ try {
   await page.getByRole("button",{name:"Business insights",exact:true}).click();
   await page.getByRole("button",{name:"Run simulation"}).click();
   await expect(page.getByText("Lowest balance with purchase")).toBeVisible();
+  await page.getByRole("link",{name:"UdyamVaani AI",exact:true}).click();
+  await expect(page).toHaveURL(new URL("/",base).href);
+  await page.getByRole("link",{name:"Try the demo"}).click();
 
   const localePage = await browser.newPage({viewport:{width:1440,height:960}});
   await localePage.goto(base+"/workspace#money",{waitUntil:"domcontentloaded"});
@@ -165,6 +168,8 @@ try {
     await expect(addProduct.getByText("Saved to your shop records.")).toBeVisible();
     await addProduct.getByRole("button",{name:"Close dialog"}).click();
     await expect(page.getByRole("row").filter({hasText:"Lentils"}).getByRole("cell",{name:"20 kg",exact:true})).toBeVisible();
+    await page.getByRole("link",{name:"UdyamVaani AI",exact:true}).click();
+    await expect(page).toHaveURL(new URL("/",base).href);
     console.log("Supabase sign-in, Settings during gateway recovery, product form, Bengali sale, guided product entry, and persisted stock passed.");
   }
   console.log("Landing page, sign-in gate, separate read-only demo, voice command, simulation, and mobile inventory passed.");
