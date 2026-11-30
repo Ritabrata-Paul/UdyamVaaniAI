@@ -7,7 +7,7 @@ import {
   LayoutDashboard, LogIn, LogOut, Menu, Mic, Package, Plus, ReceiptText,
   Settings as SettingsIcon, Store, Wallet, X,
 } from "lucide-react";
-import { api, dayLabel, supabase, type Dashboard, type Kind, type Service } from "../lib/data";
+import { api, dayLabel, loadWorkspace, supabase, type Dashboard, type Kind, type Service } from "../lib/data";
 import { languages, speechLocale } from "../lib/languages";
 import { PortalLanguage, portalAlert, portalCopy, portalExamples, portalTranslator, stockCommand, usePortalTranslation } from "../lib/portal-i18n";
 import { Health, Hero, Metrics, SalesChart, Transactions } from "./dashboard";
@@ -156,7 +156,7 @@ export default function Workspace({ demo = false }: {demo?:boolean}) {
     const subscription=demo?undefined:supabase?.auth.onAuthStateChange((event,next)=>{
       if(activeUser.current!==next?.user.id){
         activeUser.current=next?.user.id;
-        setLive(null);setNeedsShop(false);
+        setLive(null);setNeedsShop(false);setError("");
       }
       setSession(next);setInitializing(false);
       if(event==="PASSWORD_RECOVERY"){setAuthMode("reset");setLayer("auth");}
@@ -167,21 +167,27 @@ export default function Workspace({ demo = false }: {demo?:boolean}) {
   },[demo]);
 
   useEffect(()=>{
-    let alive=true;
-    if(demo) api<Dashboard>("demo").then(value=>{if(alive)setDemoData(value);}).catch(e=>{if(alive)setError(e.message);});
-    else api<Service>("health").then(value=>{if(alive)setService(value);}).catch(()=>{if(alive)setService(null);});
-    return ()=>{alive=false;};
+    const controller=new AbortController();
+    const {signal}=controller;
+    if(demo) loadWorkspace<Dashboard>("demo",signal)
+      .then(value=>{if(!signal.aborted){setDemoData(value);setError("");}})
+      .catch(e=>{if(!signal.aborted)setError(e.message);});
+    else loadWorkspace<Service>("health",signal)
+      .then(value=>{if(!signal.aborted)setService(value);})
+      .catch(()=>{if(!signal.aborted)setService(null);});
+    return ()=>controller.abort();
   },[demo,reload]);
 
   useEffect(()=>{
-    let alive=true;
     if(!token){setLive(null);return;}
-    api<Dashboard|null>("business/dashboard",token).then(value=>{
-      if(!alive)return;
+    const controller=new AbortController();
+    const {signal}=controller;
+    loadWorkspace<Dashboard|null>("business/dashboard",signal,token).then(value=>{
+      if(signal.aborted)return;
       setLive(value);setNeedsShop(value===null);setError("");
       if(value===null)setLayer(current=>current==="auth"?current:"welcome");
-    }).catch(e=>{if(alive)setError(e.message);});
-    return ()=>{alive=false;};
+    }).catch(e=>{if(!signal.aborted)setError(e.message);});
+    return ()=>controller.abort();
   },[token,reload]);
 
   useEffect(()=>{
@@ -232,6 +238,8 @@ export default function Workspace({ demo = false }: {demo?:boolean}) {
   const date=data?.today ? dayLabel(data.today,"long",locale) : "";
   const currentShop=data?.shop.name || t("Your shop");
   const product=data?.products[0]?.name;
+  const setupPrompt=needsShop && <div className="empty"><Store size={30}/><p>{t("Your shop is ready to set up.")}</p>
+    <button className="primary" onClick={openSetup}>{t("Set up your shop")}</button></div>;
   const showNavigation=demo || Boolean(session);
   const brandIcon=<span className="brand-icon"><AudioLines size={24} strokeWidth={2.25}/></span>;
   const brandName=<b><bdi>UdyamVaani<span className="brand-ai"> AI</span></bdi></b>;
@@ -280,7 +288,25 @@ export default function Workspace({ demo = false }: {demo?:boolean}) {
           <p>{t(supabase ? "Sign in to see your inventory, sales, and cash flow." : "Supabase is not configured.")}</p>
           <div>{supabase ? <button className="primary" onClick={openAuth}>{copy.signIn}</button>
             : <a className="primary" href="/demo">{t("View demo")}</a>}</div>
-        </section> : data && !initializing ? <>
+        </section> : view==="settings"&&!initializing ? <div className="page-stack">
+            <div className="page-title"><div><h1>{copy.settings}</h1><p>{t("Manage your shop name, account, and voice preferences.")}</p></div></div>
+            {session&&data&&<section className="card panel settings-card"><div className="panel-head"><div><h2>{t("Shop profile")}</h2><p>{currentShop}</p></div><span className="icon-chip green"><Store size={18}/></span></div>
+              <form className="form" key={data.shop.name} onSubmit={async e=>{
+                e.preventDefault();const form=new FormData(e.currentTarget);
+                try{await api("business",token,"PATCH",{name:form.get("name")},data.shop.id);setReload(n=>n+1);setNotice("Shop name saved.");}
+                catch(e){setError((e as Error).message);}
+              }}><label>{t("Shop name")}<input name="name" defaultValue={currentShop} maxLength={80} required/></label><button className="primary">{t("Save profile")}</button></form></section>}
+            <section className="card panel settings-card"><div className="panel-head"><h2>{copy.language}</h2></div>
+              <select aria-label={copy.language} value={language} onChange={e=>lang(e.target.value)}>
+                {languages.map(([id,name,native])=><option key={id} value={id}>{name} · {native}</option>)}</select>
+            </section>
+            {session&&<section className="card panel settings-card"><div className="panel-head"><h2>{t("Voice input language")}</h2></div>
+              <VoiceLanguagePicker value={voiceLanguage} onChange={chooseVoiceLanguage}/>
+              {!service?.cloud_asr&&<p className="form-note">{t("Browser speech uses the languages and voices available on this device.")}</p>}
+            </section>}
+            {session&&<section className="card panel settings-card"><div className="panel-head"><div><h2>{t("Account")}</h2><p>{session.user.email}</p></div></div><button className="secondary" onClick={()=>void signOut()}><LogOut size={17}/>{t("Sign out")}</button></section>}
+            {setupPrompt}
+          </div> : data && !initializing ? <>
           {view==="overview"&&<div className="page-stack">
             <div className="page-title overview-title"><div><p className="today"><CalendarDays size={15}/>{date}</p><h1>{copy.greeting}</h1><p>{copy.subtitle}</p></div>
               {!demo&&<button className="primary new-entry" onClick={()=>add()}><Plus size={19}/>{copy.newEntry}</button>}</div>
@@ -296,26 +322,7 @@ export default function Workspace({ demo = false }: {demo?:boolean}) {
           {view==="stock"&&<Inventory data={data} onAdd={demo?undefined:add}/>}
           {view==="money"&&<Credit data={data} onAdd={demo?undefined:add}/>}
           {view==="insights"&&<Insights key={data.shop.id} data={data} token={token} demo={demo}/>}
-          {view==="settings"&&<div className="page-stack">
-            <div className="page-title"><div><h1>{copy.settings}</h1><p>{t("Manage your shop name, account, and voice preferences.")}</p></div></div>
-            {session&&<section className="card panel settings-card"><div className="panel-head"><div><h2>{t("Shop profile")}</h2><p>{currentShop}</p></div><span className="icon-chip green"><Store size={18}/></span></div>
-              <form className="form" key={data.shop.name} onSubmit={async e=>{
-                e.preventDefault();const form=new FormData(e.currentTarget);
-                try{await api("business",token,"PATCH",{name:form.get("name")},data.shop.id);setReload(n=>n+1);setNotice("Shop name saved.");}
-                catch(e){setError((e as Error).message);}
-              }}><label>{t("Shop name")}<input name="name" defaultValue={currentShop} maxLength={80} required/></label><button className="primary">{t("Save profile")}</button></form></section>}
-            <section className="card panel settings-card"><div className="panel-head"><h2>{copy.language}</h2></div>
-              <select aria-label={copy.language} value={language} onChange={e=>lang(e.target.value)}>
-                {languages.map(([id,name,native])=><option key={id} value={id}>{name} · {native}</option>)}</select>
-            </section>
-            {session&&<section className="card panel settings-card"><div className="panel-head"><h2>{t("Voice input language")}</h2></div>
-              <VoiceLanguagePicker value={voiceLanguage} onChange={chooseVoiceLanguage}/>
-              {!service?.cloud_asr&&<p className="form-note">{t("Browser speech uses the languages and voices available on this device.")}</p>}
-            </section>}
-            {session&&<section className="card panel settings-card"><div className="panel-head"><div><h2>{t("Account")}</h2><p>{session.user.email}</p></div></div><button className="secondary" onClick={()=>void signOut()}><LogOut size={17}/>{t("Sign out")}</button></section>}
-          </div>}
-        </> : needsShop ? <div className="empty"><Store size={30}/><p>{t("Your shop is ready to set up.")}</p>
-          <button className="primary" onClick={()=>openSetup()}>{t("Set up your shop")}</button></div>
+        </> : needsShop ? setupPrompt
           : !error&&<div className="loading" role="status"><span/><p>{session ? t("Opening your shop…") : t("Loading workspace…")}</p></div>}
       </main>
       {data && view!=="overview" && <button className="floating-voice" aria-label={copy.voice} onClick={()=>openVoice("",true)}><Mic size={23}/></button>}

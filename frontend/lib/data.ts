@@ -19,21 +19,66 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, token?: string, method = "GET", body?: unknown, shop?: string): Promise<T> {
+const unavailable = "Could not reach the shop service. Try again.";
+
+export async function api<T>(path: string, token?: string, method = "GET", body?: unknown, shop?: string, signal?: AbortSignal): Promise<T> {
   const headers = new Headers();
   if (token) headers.set("Authorization", "Bearer " + token);
   if (token && shop) headers.set("X-Udyam-Shop",shop);
   if (body && !(body instanceof FormData)) headers.set("Content-Type", "application/json");
   const response = await fetch("/api/udyam/" + path, {
-    method, headers, cache: "no-store",
+    method, headers, signal, cache: "no-store",
     body: body instanceof FormData ? body : body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    const detail = typeof data.detail === "string" ? data.detail : data.detail?.[0]?.msg;
-    throw new ApiError(detail || "Could not reach the shop service. Try again.", response.status);
+    const detail = typeof data?.detail === "string" ? data.detail : data?.detail?.[0]?.msg;
+    throw new ApiError(detail || unavailable, response.status);
   }
+  if (!response.headers.get("content-type")?.includes("json")) throw new ApiError(unavailable, 502);
   return response.json() as Promise<T>;
+}
+
+export async function loadWorkspace<T>(path: string, signal: AbortSignal, token?: string): Promise<T> {
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  if (signal.aborted) cancel();
+  else signal.addEventListener("abort", cancel, { once: true });
+  const timeout = setTimeout(cancel, 75_000);
+  let failure = new ApiError(unavailable, 503);
+
+  try {
+    // Free hosting can return gateway errors while the backend wakes up.
+    for (const delay of [0, 1500, 4000, 10_000, 20_000, 25_000]) {
+      if (delay && !controller.signal.aborted) {
+        await new Promise<void>(resolve => {
+          function resume() {
+            clearTimeout(timer);
+            controller.signal.removeEventListener("abort", resume);
+            resolve();
+          }
+          const timer = setTimeout(resume, delay);
+          controller.signal.addEventListener("abort", resume, { once: true });
+        });
+      }
+      if (controller.signal.aborted) break;
+
+      try {
+        return await api<T>(path, token, "GET", undefined, undefined, controller.signal);
+      } catch (error) {
+        if (controller.signal.aborted) break;
+        if (error instanceof ApiError && [502, 503, 504].includes(error.status)) {
+          failure = error;
+        } else if (!(error instanceof TypeError)) {
+          throw error;
+        }
+      }
+    }
+    throw failure;
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener("abort", cancel);
+  }
 }
 
 export const currency = (amount: number, decimals = false) => new Intl.NumberFormat("en-IN", {

@@ -81,16 +81,37 @@ try {
   if (process.env.UDYAM_TEST_EMAIL && process.env.UDYAM_TEST_PASSWORD) {
     await page.getByRole("link",{name:"My shop"}).click();
     await expect(page.getByRole("heading",{name:"Open your shop"})).toBeVisible();
+    let dashboardAttempts = 0;
+    let releaseDashboard;
+    const dashboardReady = new Promise(resolve => { releaseDashboard = resolve; });
+    await page.route("**/api/udyam/business/dashboard", async route => {
+      if (++dashboardAttempts === 1) {
+        await route.fulfill({ status: 502, contentType: "text/plain", body: "Bad Gateway" });
+        return;
+      }
+      await dashboardReady;
+      await route.continue();
+    });
     await page.getByRole("button",{name:"Sign in",exact:true}).click();
     const signIn = page.getByRole("dialog");
     await signIn.getByLabel("Email").fill(process.env.UDYAM_TEST_EMAIL);
     await signIn.getByLabel("Password").fill(process.env.UDYAM_TEST_PASSWORD);
     await signIn.getByRole("button",{name:"Sign in",exact:true}).click();
+    try {
+      await page.getByRole("button",{name:"Account settings"}).click();
+      await expect(page.getByRole("heading",{name:"Account",exact:true})).toBeVisible();
+      await expect(page.getByRole("heading",{name:"Voice input language"})).toBeVisible();
+      await expect(page.getByText("Could not reach the shop service.",{exact:false})).toHaveCount(0);
+      await expect.poll(()=>dashboardAttempts).toBeGreaterThanOrEqual(2);
+    } finally {
+      releaseDashboard();
+    }
     const setup = page.getByRole("dialog",{name:"Set up your shop"});
     await expect(setup).toBeVisible({timeout:12000});
     await setup.getByLabel("Shop name").fill("Browser verification shop");
     await setup.getByRole("button",{name:"Create shop"}).click();
     await expect(setup).toBeHidden();
+    await expect(page.getByRole("heading",{name:"Shop profile"})).toBeVisible();
     await page.getByRole("button",{name:"Inventory",exact:true}).click();
     await expect(page.getByText("No products to show.")).toBeVisible();
     await page.getByRole("button",{name:"Add product"}).click();
@@ -144,7 +165,7 @@ try {
     await expect(addProduct.getByText("Saved to your shop records.")).toBeVisible();
     await addProduct.getByRole("button",{name:"Close dialog"}).click();
     await expect(page.getByRole("row").filter({hasText:"Lentils"}).getByRole("cell",{name:"20 kg",exact:true})).toBeVisible();
-    console.log("Supabase sign-in, product form, Bengali sale, guided product entry, and persisted stock passed.");
+    console.log("Supabase sign-in, Settings during gateway recovery, product form, Bengali sale, guided product entry, and persisted stock passed.");
   }
   console.log("Landing page, sign-in gate, separate read-only demo, voice command, simulation, and mobile inventory passed.");
 } finally {
