@@ -78,6 +78,9 @@ export default function Home() {
                 </li>
               ))}
             </ol>
+            <p className="landing-dictation">
+              Already use <a href="https://wisprflow.ai/">Wispr Flow</a>? Dictate into the Voice Assistant’s command field, check the product name and quantity, then send.
+            </p>
           </div>
         </section>
 

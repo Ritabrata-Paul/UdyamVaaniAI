@@ -69,6 +69,13 @@ try {
   await expect(page.getByRole("dialog").getByRole("link",{name:"Demo account sign-in"})).toHaveAttribute("href","/demo/accounts");
   await page.getByRole("button",{name:"Close dialog"}).click();
   await page.getByRole("button",{name:"Check rice stock"}).click();
+  await page.getByText("Dictate with Wispr Flow",{exact:true}).click();
+  const dictationField = page.getByRole("textbox",{name:"Business command"});
+  await page.getByRole("button",{name:"Focus command field"}).click();
+  await expect(dictationField).toBeFocused();
+  await dictationField.fill("");
+  await page.keyboard.insertText("How much rice is left?");
+  await expect(dictationField).toHaveValue("How much rice is left?");
   await page.getByRole("button",{name:"Send command"}).click();
   await expect(page.getByText("You have 35 kg of Rice in stock.")).toBeVisible();
   await page.getByRole("button",{name:"Close dialog"}).click();

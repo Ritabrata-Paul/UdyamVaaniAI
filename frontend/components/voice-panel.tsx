@@ -338,6 +338,12 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
         placeholder={listening?copy.listen:busy?copy.processing:copy.input}/>
       <button className="icon-button send-button" type="submit" aria-label={t("Send command")} disabled={!text.trim()||busy||listening}><Send size={18}/></button>
     </form>
+    <details className="voice-dictation">
+      <summary>{t("Dictate with Wispr Flow")}</summary>
+      <p>{t("With Wispr Flow installed, focus the command field and use Flow’s shortcut, keyboard, or bubble. Review the text before sending.")}</p>
+      <button type="button" className="text-button" onClick={()=>inputRef.current?.focus()}>{t("Focus command field")}</button>
+      <a href="https://docs.wisprflow.ai/articles/2772472373-what-is-flow" target="_blank" rel="noopener noreferrer">{t("Wispr Flow setup")}</a>
+    </details>
     {onManualEntry&&!turns.length&&<div><button className="text-button" onClick={onManualEntry} disabled={busy||listening}>{t("Enter manually")}</button></div>}
   </div>;
 }

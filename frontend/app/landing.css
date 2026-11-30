@@ -204,6 +204,9 @@
   font-size: .96rem;
 }
 
+.landing-dictation { margin-top: 18px; color: var(--site-muted); }
+.landing-dictation a { color: var(--site-green); font-weight: 750; text-decoration: underline; }
+
 .landing-workflow {
   background: #edf3e9;
   border-block: 1px solid #e1eadb;
