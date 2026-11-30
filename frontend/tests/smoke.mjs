@@ -254,10 +254,10 @@ try {
     const addProduct=page.getByRole("dialog",{name:"Add product"});
     const productCommand=addProduct.getByRole("textbox",{name:"Business command"});
     for(const [value,reply] of [
-      ["Lentils","How much stock are you starting with? Say the unit too."],
-      ["20 kg","What do you pay per unit?"],
+      ["অ্যাড করো Lentils","শুরুতে কত স্টক আছে? পরিমাণের সঙ্গে এককও বলুন।"],
+      ["20 kg","প্রতি একক কিনতে কত টাকা লাগে?"],
       ["একক প্রাইস হলো পঁচিশ কেজি।","কেনার দাম টাকায় বলুন, যেমন প্রতি কেজি ৫০ টাকা।"],
-      ["পার কস্ট হলো পঁয়তাল্লিশ টাকা","প্রতি এককের বিক্রির দাম কত?"],
+      ["पच्चीस।","প্রতি এককের বিক্রির দাম কত?"],
     ]){
       await productCommand.fill(value);
       await productCommand.press("Enter");
@@ -265,7 +265,7 @@ try {
     }
     await productCommand.fill("সেলিং প্রাইস হলো ষাট টাকা");
     await productCommand.press("Enter");
-    await expect(addProduct.locator(".action-summary")).toContainText("₹45");
+    await expect(addProduct.locator(".action-summary")).toContainText("₹25");
     await expect(addProduct.locator(".action-summary")).toContainText("₹60");
     await expect(page.locator("table tr").filter({hasText:"Lentils"})).toHaveCount(0);
     await addProduct.getByRole("button",{name:"Edit details"}).click();

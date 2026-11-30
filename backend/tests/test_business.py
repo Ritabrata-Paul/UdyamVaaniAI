@@ -85,6 +85,14 @@ def test_bengali_product_prices_distinguish_rupees_from_stock_units():
     assert missing(parse("বিক্রির দাম ৮০ টাকা", [], draft)) == "unit_cost"
 
 
+def test_product_cost_accepts_a_short_answer_in_a_different_language():
+    draft = Interpretation(intent="product", label="Sugar", quantity=20, unit="kg")
+    for answer in ("पच्चीस।", "पच्चीस रुपये।", "পঁচিশ।", "₹২৫", "twenty-five", "pachis"):
+        updated = parse(answer, [], draft)
+        assert updated.unit_cost == 25 and missing(updated) == "unit_price"
+        assert updated.label == "Sugar" and updated.quantity == 20
+
+
 def test_grocery_names_match_saved_products_across_languages_without_custom_aliases():
     products = [
         {"id":"rice", "name":"Chawal", "aliases":[]},

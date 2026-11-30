@@ -176,7 +176,7 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
     } finally {if(active.current && audioRequest.current===controller) setAudioBusy(false);}
   }
 
-  async function send(message:string, fromVoice=false, translatedAudio=false, commandLanguage=language, productChoice?:string) {
+  async function send(message:string, fromVoice=false, translatedAudio=false, commandLanguage=pinnedLanguage, productChoice?:string) {
     const command=message.trim();
     if(!command || busy) return;
     setError("");setBusy(true);
@@ -184,8 +184,9 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
     if(request.current?.text!==requestText) request.current={text:requestText,id:crypto.randomUUID()};
     try {
       const demoExample=demo && language!=="bn" && language!=="hi" ? examples.en[suggestions.indexOf(command)] : undefined;
+      const followUpLanguage=autoDetect && clarification ? detectedLanguage : null;
       const result=await api<VoiceResult>(demo?"demo/voice/interpret":"voice/interpret",token,"POST",{
-        text:demoExample ?? command,language:commandLanguage,auto_language:autoDetect&&!productChoice,
+        text:demoExample ?? command,language:followUpLanguage ?? commandLanguage,auto_language:autoDetect&&!productChoice&&!followUpLanguage,
         product_choice:productChoice,draft:draft ?? (productMode?{intent:"product"}:undefined),
         translated_audio:translatedAudio,pending_id:pending?.id,request_id:request.current.id,
       },data.shop.id);
@@ -213,7 +214,6 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
 
   async function start(){
     if(listening || busy || !ready) return;
-    setDetectedLanguage(null);
     setError("");
     stopAudio();setManualPlayback(false);setAudioBusy(false);setAudioError("");
     if(cloud) {
@@ -250,7 +250,6 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
             const result=await api<VoiceTranscript>("voice/transcribe",token,"POST",form);
             if(active.current) {
               const detected=autoDetect ? result.detected_language ?? null : null;
-              setDetectedLanguage(detected);
               await send(result.text,true,result.translated,detected ?? pinnedLanguage);
             }
           }catch(e){
