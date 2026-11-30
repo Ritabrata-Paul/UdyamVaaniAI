@@ -34,9 +34,9 @@ export function VoiceLanguagePicker({value,onChange,disabled}: {value:string; on
   </select>;
 }
 
-export default function VoicePanel({initial,autoStart,productEntry,data,token,demo,language,voiceLanguage,onVoiceLanguage,copy,service,onSaved,onManualEntry}:{
+export default function VoicePanel({initial,autoStart,productEntry,data,token,demo,language,voiceLanguage,onVoiceLanguage,copy,service,onSaved,onManualEntry,onInventory}:{
   initial:string;autoStart:boolean;productEntry:boolean;data:Dashboard;token?:string;demo:boolean;language:string;voiceLanguage:string;
-  onVoiceLanguage:(language:string)=>void;copy:Dictionary;service?:Service|null;onSaved:()=>void;onManualEntry?:()=>void;
+  onVoiceLanguage:(language:string)=>void;copy:Dictionary;service?:Service|null;onSaved:()=>void;onManualEntry?:()=>void;onInventory?:()=>void;
 }) {
   const [text,setText]=useState(initial);
   const [turns,setTurns]=useState<Turn[]>([]);
@@ -50,6 +50,7 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
   const [action,setAction]=useState<Action|null>(null);
   const [draft,setDraft]=useState<Record<string,unknown>|undefined>();
   const [clarification,setClarification]=useState<string|undefined>();
+  const [productChoices,setProductChoices]=useState<NonNullable<VoiceResult["product_choices"]>>([]);
   const [detectedLanguage,setDetectedLanguage]=useState<string|null>(null);
   const inputRef=useRef<HTMLInputElement>(null);
   const feed=useRef<HTMLDivElement>(null);
@@ -173,15 +174,17 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
     } finally {if(active.current && audioRequest.current===controller) setAudioBusy(false);}
   }
 
-  async function send(message:string, fromVoice=false, translatedAudio=false, commandLanguage=language) {
+  async function send(message:string, fromVoice=false, translatedAudio=false, commandLanguage=language, productChoice?:string) {
     const command=message.trim();
     if(!command || busy) return;
     setError("");setBusy(true);
-    if(request.current?.text!==command) request.current={text:command,id:crypto.randomUUID()};
+    const requestText=productChoice?`${productChoice}:${command}`:command;
+    if(request.current?.text!==requestText) request.current={text:requestText,id:crypto.randomUUID()};
     try {
       const demoExample=demo && language!=="bn" && language!=="hi" ? examples.en[suggestions.indexOf(command)] : undefined;
       const result=await api<VoiceResult>(demo?"demo/voice/interpret":"voice/interpret",token,"POST",{
-        text:demoExample ?? command,language:commandLanguage,auto_language:autoDetect,draft:draft ?? (productEntry?{intent:"product"}:undefined),
+        text:demoExample ?? command,language:commandLanguage,auto_language:autoDetect&&!productChoice,
+        product_choice:productChoice,draft:draft ?? (productEntry?{intent:"product"}:undefined),
         translated_audio:translatedAudio,pending_id:pending?.id,request_id:request.current.id,
       },data.shop.id);
       if(!active.current) return;
@@ -190,6 +193,7 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
       setTurns(current=>[...current,{speaker:"merchant",text:command,language:replyLanguage},
         {speaker:"assistant",text:result.message,language:replyLanguage}]);
       setText("");setDraft(result.draft);setClarification(result.field);setAction(result.action||null);request.current=null;
+      setProductChoices(result.product_choices ?? []);
       if(result.action?.status==="confirmed") onSaved();
       if(fromVoice) void speak(result.message,replyLanguage,false);
     } catch(e) {if(active.current) setError((e as Error).message);}
@@ -228,7 +232,16 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
           form.set("audio",blob,blob.type.includes("mp4")?"command.m4a":"command.webm");
           form.set("language",autoDetect?"auto":pinnedLanguage);
           if(clarification==="payment")form.set("context","payment");
-          else if(productEntry || draft?.intent==="product")form.set("context","product");
+          else {
+            if(productEntry || draft?.intent==="product")form.set("context","product");
+            const items=data.products.slice(0,12);
+            const terms=new Set([
+              ...productChoices.map(item=>item.name),
+              ...items.map(item=>item.name),
+              ...items.flatMap(item=>item.aliases.slice(0,2)),
+            ]);
+            for(const term of terms) form.append("catalog_terms",term);
+          }
           setBusy(true);
           try{
             const result=await api<VoiceTranscript>("voice/transcribe",token,"POST",form);
@@ -309,6 +322,11 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
     <audio ref={audio} className="voice-playback" controls hidden={!manualPlayback} aria-label={t("Read response aloud")} />
     {audioError && <Notice>{t(audioError)}</Notice>}
     {error && <Notice>{t(error)}</Notice>}
+    {clarification==="product_id" && <div className="voice-samples">
+      {productChoices.map(item=><button type="button" key={item.id} disabled={busy||listening}
+        onClick={()=>void send(item.name,false,false,detectedLanguage ?? pinnedLanguage,item.id)}>{item.name}</button>)}
+      {onInventory&&<button type="button" onClick={onInventory}>{t("Open inventory")}</button>}
+    </div>}
     {pending && <><ActionSummary action={pending}/><div className="dialog-actions"><button className="secondary" onClick={()=>resolve("cancel")} disabled={busy}>{copy.cancel}</button>
       <button className="primary" disabled={busy} onClick={()=>resolve("confirm")}>{copy.confirm}</button></div></>}
     {action?.status==="confirmed" && <div className="success-inline"><Check size={17}/> {t("Saved to your shop records.")}</div>}

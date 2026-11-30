@@ -196,6 +196,14 @@ try {
     await command.fill("হ্যাঁ");
     await voice.getByRole("button",{name:"নির্দেশ পাঠান"}).click();
     await expect(voice.getByText("সংরক্ষণ হয়েছে। Rice মজুতে এখন 25 kg আছে।")).toBeVisible({timeout:12000});
+    await command.fill("sugar");
+    await command.press("Enter");
+    await expect(voice.getByText(/মজুতে ওই পণ্যটি খুঁজে পাইনি/)).toBeVisible();
+    await voice.getByRole("button",{name:"Rice",exact:true}).click();
+    await expect(voice.getByText("মজুতে Rice আছে 25 kg।")).toBeVisible();
+    await command.fill("chaal koto ache?");
+    await command.press("Enter");
+    await expect(voice.getByText("মজুতে Rice আছে 25 kg।")).toHaveCount(2);
     await command.fill("आज दुकान में क्या बिका?");
     await command.press("Enter");
     await expect(voice.getByText(/आज की कुल बिक्री.*500.*Rice/)).toBeVisible({timeout:12000});

@@ -163,3 +163,40 @@ def test_auto_transcription_detects_each_recording_and_falls_back_to_openai(monk
 
     asyncio.run(exercise())
 
+
+def test_catalog_keywords_preserve_spoken_product_names(monkeypatch):
+    monkeypatch.setattr(main, "SARVAM", "test-sarvam")
+    monkeypatch.setattr(main, "OPENAI", "test-openai")
+
+    async def identity(_request, _token):
+        pass
+
+    monkeypatch.setattr(main, "identity", identity)
+    calls = []
+
+    def provider(request):
+        calls.append(request.url.host)
+        form = request.content.split(b"\r\n")
+        if request.url.host == "api.sarvam.ai":
+            assert b"codemix" in form
+            assert json.loads(next(part for part in form if part.startswith(b"["))) == ["Chini", "চিনি"]
+            return httpx.Response(402)
+        assert b"Chini" in form and "চিনি".encode() in form
+        assert b"<discard>" not in form
+        assert b'name="prompt"' in request.content
+        return httpx.Response(200, json={"text":"চিনি কত আছে?", "languages":[{"code":"bn"}]})
+
+    async def exercise():
+        async with (
+            httpx.AsyncClient(transport=httpx.MockTransport(provider)) as mocked,
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as app,
+        ):
+            monkeypatch.setattr(main.app.state, "http", mocked, raising=False)
+            result = await app.post("/api/v1/voice/transcribe", headers={"Authorization":"Bearer test-user"},
+                data={"language":"auto", "catalog_terms":["Chini", "চিনি", "chini", "<discard>"]},
+                files={"audio":("test.webm", b"audio", "audio/webm")})
+            assert result.json() == {"text":"চিনি কত আছে?", "translated":False, "detected_language":"bn"}
+            assert calls == ["api.sarvam.ai", "api.openai.com"]
+
+    asyncio.run(exercise())
+

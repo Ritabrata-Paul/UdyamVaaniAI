@@ -16,7 +16,7 @@ from fastapi.responses import Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import voice
+from . import catalog, voice
 from .analytics import model
 from .preview import sample
 
@@ -151,6 +151,7 @@ class Utterance(BaseModel):
     text: str = Field(min_length=1,max_length=1000)
     language: str = "en"
     auto_language: bool = False
+    product_choice: str | None = Field(None,min_length=1,max_length=80)
     translated_audio: bool = False
     draft: voice.Interpretation | None = None
     pending_id: UUID | None = None
@@ -370,6 +371,24 @@ async def interpret_command(body: Utterance, request: Request, data: dict, token
     async def reply(kind, message, **details):
         return {"type": kind, "language": code, "message": await localize(request, code, message), **details}
 
+    products = data["products"]
+
+    async def ask_for_product(intent, matches):
+        if not products:
+            message = ("Your inventory is empty. Add a product before checking stock or recording a sale.",
+                       "মজুতে কোনো পণ্য নেই। স্টক দেখতে বা বিক্রি লিখতে আগে একটি পণ্য যোগ করুন।",
+                       "स्टॉक में कोई सामान नहीं है। बिक्री दर्ज करने या स्टॉक देखने से पहले सामान जोड़ें।")
+        elif len(matches) > 1:
+            message = ("More than one product matches. Choose the exact item from your inventory.",
+                       "একাধিক পণ্য মিলেছে। মজুত থেকে সঠিক পণ্যটি বেছে নিন।",
+                       "एक से ज़्यादा सामान मिले। अपने स्टॉक से सही सामान चुनें।")
+        else:
+            message = ("I couldn't match that to your inventory. Choose a saved product or open Inventory to add it.",
+                       "মজুতে ওই পণ্যটি খুঁজে পাইনি। তালিকা থেকে বেছে নিন বা মজুতে যোগ করুন।",
+                       "वह सामान स्टॉक में नहीं मिला। सूची से चुनें या स्टॉक में जोड़ें।")
+        choices = [{"id":p["id"], "name":p["name"]} for p in (matches or products)[:8]]
+        return await reply("clarify", message, field="product_id", draft=intent, product_choices=choices)
+
     if body.pending_id:
         if not token:
             raise HTTPException(403,"The demo is read-only.")
@@ -385,9 +404,23 @@ async def interpret_command(body: Utterance, request: Request, data: dict, token
         message = describe_action(action["summary"],complete=True) if action["status"]=="confirmed" else CANCELLED
         return await reply("resolved", message, action=action)
 
-    if body.draft and body.draft.intent == "product" and voice.decision(text) is False:
+    if body.draft and voice.decision(text) is False:
         return await reply("answer", CANCELLED)
-    intent = voice.parse(text,data["products"],body.draft)
+    if body.product_choice:
+        if (not body.draft or voice.missing(body.draft) != "product_id"
+                or not any(p["id"] == body.product_choice for p in products)):
+            raise HTTPException(422, "Choose a product from your inventory.")
+        intent = body.draft.model_copy(update={"product_id":body.product_choice})
+    else:
+        intent = voice.parse(text,products,body.draft)
+        if token and intent.intent in {"sale","purchase","stock"} and catalog.mentions_multiple_groceries(text):
+            return await reply("answer", ("Please record one product at a time and give the quantity for that item.",
+                                          "একবারে একটি পণ্য ও তার পরিমাণ বলুন।",
+                                          "एक बार में एक सामान और उसकी मात्रा बताएं।"))
+    if voice.missing(intent) == "product_id" and (token or intent.intent == "inventory"):
+        matches = catalog.match_products(text, products)
+        if not products or len(matches) > 1 or catalog.mentions_grocery(text):
+            return await ask_for_product(intent, matches)
     client = request.app.state.http
     if token and code != "en" and not body.translated_audio and SARVAM and (
         intent.intent == "unknown" or (intent.intent != "product" and body.draft is not None and voice.missing(intent) is not None)
@@ -403,7 +436,7 @@ async def interpret_command(body: Utterance, request: Request, data: dict, token
     else:
         needs_extraction = (intent.intent == "unknown" or missing in ("product_id", "label", "party")
                             or (missing is not None and code != "en" and not body.translated_audio))
-    if token and OPENAI and needs_extraction:
+    if token and OPENAI and needs_extraction and not body.product_choice:
         model_id = os.getenv("OPENAI_MODEL", "").strip() or "gpt-4.1-mini"
         draft = intent if intent.intent == "product" else body.draft
         candidate = await voice.structured_intent(client, OPENAI, model_id, text, data["products"], draft)
@@ -413,6 +446,8 @@ async def interpret_command(body: Utterance, request: Request, data: dict, token
     if not token and intent.intent in ("product","sale","purchase","stock","expense","credit","collect","pay_supplier"):
         return await reply("answer", "The demo is read-only. Open your shop to record a transaction.")
     field = voice.missing(intent)
+    if field == "product_id":
+        return await ask_for_product(intent, catalog.match_products(text, products))
     if field:
         questions = PRODUCT_QUESTIONS if intent.intent == "product" else QUESTIONS
         return await reply("clarify", questions[field], field=field, draft=intent)
@@ -420,9 +455,7 @@ async def interpret_command(body: Utterance, request: Request, data: dict, token
         return await reply("answer", UNKNOWN)
     business = model(data)
     if intent.intent == "inventory":
-        product = next((p for p in business["products"] if p["id"] == intent.product_id),None)
-        if not product:
-            return await reply("clarify", QUESTIONS["product_id"], field="product_id", draft=intent)
+        product = next(p for p in business["products"] if p["id"] == intent.product_id)
         amount = f"{product['stock']:g} {product['unit']}"
         message = (f"You have {amount} of {product['name']} in stock.",
                    f"মজুতে {product['name']} আছে {amount}।",
@@ -475,7 +508,8 @@ async def interpret_command(body: Utterance, request: Request, data: dict, token
 
 @app.post(API + "/voice/transcribe")
 async def transcribe(request: Request, token: Token, audio: UploadFile = File(), language: str = Form("en"),
-                     context: Literal["payment", "product"] | None = Form(None)):
+                     context: Literal["payment", "product"] | None = Form(None),
+                     catalog_terms: Annotated[list[str] | None, Form()] = None):
     auto = language.strip().lower() == "auto"
     code = None if auto else lang(language)
     if not (SARVAM or OPENAI):
@@ -486,14 +520,17 @@ async def transcribe(request: Request, token: Token, audio: UploadFile = File(),
         raise HTTPException(413,"Record a shorter voice command.")
     client = request.app.state.http
     file = (audio.filename or "command.webm", content, audio.content_type or "audio/webm")
+    grocery_terms = catalog.speech_terms(catalog_terms or [])
     if SARVAM:
-        translated = context != "product" and (auto or code not in ("en", "bn", "hi"))
+        translated = not grocery_terms and context != "product" and (auto or code not in ("en", "bn", "hi"))
         form = {"model": "saaras:v4", "mode": "translate" if translated else "codemix",
                 "language_code": "unknown" if auto else f"{code}-IN"}
         if context == "payment":
             terms = voice.PAYMENT_SPEECH_TERMS
             words = [word for group in terms.values() for word in group] if auto else terms.get(code, terms["en"])
             form["keyterms"] = json.dumps(words, ensure_ascii=False)
+        elif grocery_terms:
+            form["keyterms"] = json.dumps(grocery_terms, ensure_ascii=False)
         try:
             response = await client.post(f"{voice.SARVAM_URL}/speech-to-text", headers={"api-subscription-key": SARVAM},
                                          files={"file": file}, data=form)
@@ -509,7 +546,7 @@ async def transcribe(request: Request, token: Token, audio: UploadFile = File(),
             pass
     if OPENAI:
         try:
-            text, detected = await voice.openai_transcription(client, OPENAI, file, code, context == "payment")
+            text, detected = await voice.openai_transcription(client, OPENAI, file, code, context == "payment", grocery_terms)
             if isinstance(text, str) and text.strip():
                 transcript = {"text": text, "translated": False}
                 if auto:

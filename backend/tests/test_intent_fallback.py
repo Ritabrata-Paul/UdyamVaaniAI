@@ -102,3 +102,47 @@ def test_romanized_and_native_sales_questions_override_an_unfinished_sale(monkey
             assert answer.json()["field"] == "payment" and answer.json()["language"] == "bn"
 
     asyncio.run(exercise())
+
+
+def test_inventory_clarification_offers_real_choices_and_validates_selection(monkeypatch):
+    data = sample()
+    rice = data["products"][0]
+    data["products"] = [
+        {**rice, "name":"Basmati Rice", "aliases":[]},
+        {**rice, "id":"sona", "name":"Sona Masuri Rice", "aliases":[]},
+    ]
+
+    async def snapshot(_request, _token):
+        return data
+
+    monkeypatch.setattr(main, "snapshot", snapshot)
+    monkeypatch.setattr(main, "SARVAM", "")
+    monkeypatch.setattr(main, "OPENAI", "")
+
+    async def exercise():
+        async with (
+            main.app.router.lifespan_context(main.app),
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as app,
+        ):
+            auth = {"Authorization":"Bearer test-user"}
+
+            async def ask(text, **fields):
+                return await app.post("/api/v1/voice/interpret", headers=auth, json={"text":text, **fields})
+
+            unavailable = (await ask("sugar")).json()
+            assert "couldn't match" in unavailable["message"]
+            result = (await ask("rice", draft=unavailable["draft"])).json()
+            assert "More than one product" in result["message"]
+            assert result["product_choices"] == [
+                {"id":"rice", "name":"Basmati Rice"}, {"id":"sona", "name":"Sona Masuri Rice"},
+            ]
+            choice = await ask("Basmati Rice", draft=result["draft"], product_choice="rice")
+            assert choice.json()["message"] == "You have 35 kg of Basmati Rice in stock."
+            invalid = await ask("Other shop", draft=result["draft"], product_choice="not-in-this-shop")
+            assert invalid.status_code == 422
+
+            data["products"] = []
+            empty = (await ask("rice")).json()
+            assert "inventory is empty" in empty["message"] and empty["product_choices"] == []
+
+    asyncio.run(exercise())

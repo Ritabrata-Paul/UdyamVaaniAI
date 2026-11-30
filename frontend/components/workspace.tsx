@@ -352,6 +352,7 @@ export default function Workspace({ demo = false }: {demo?:boolean}) {
       {layer==="entry"&&data&&token&&<EntryForm data={data} token={token} starting={entry.kind} initialParty={entry.party} onSaved={saved} onClose={()=>setLayer(null)}/>}
       {layer==="voice"&&data&&<VoicePanel data={data} token={token} demo={demo} language={language} voiceLanguage={voiceLanguage}
         onVoiceLanguage={chooseVoiceLanguage} copy={copy} service={service} onSaved={saved}
+        onInventory={token?()=>{setLayer(null);show("stock");}:undefined}
         onManualEntry={voice.productEntry?()=>openEntry("product"):undefined} {...voice}/>}
       {layer==="alerts"&&<div className="alerts dialog-alerts">
         {data?.alerts.length ? data.alerts.map(a=>{

@@ -8,6 +8,8 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import catalog
+
 LANGUAGES = set("en hi bn as brx doi gu kn ks kok mai ml mni mr ne od pa sa sat sd ta te ur".split())
 SARVAM_URL = "https://api.sarvam.ai"
 SARVAM_TTS = set("en hi bn gu kn ml mr od pa ta te".split())
@@ -22,19 +24,19 @@ NUMBER_WORDS = {
     "एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पांच": 5, "पाँच": 5, "दस": 10,
     "बीस": 20, "पचास": 50, "सौ": 100, "पाँच सौ": 500, "पांच सौ": 500,
 }
-UNITS = {"kg": r"kilograms?|kgs?|কেজি|किलो(?:ग्राम)?", "g": r"grams?|গ্রাম|ग्राम",
+UNITS = {"kg": r"kilograms?|kilos?|kgs?|keji|কেজি|किलो(?:ग्राम)?", "g": r"grams?|গ্রাম|ग्राम",
          "L": r"lit(?:re|er)s?|l|লিটার|लीटर", "ml": r"ml|মিলিলিটার|मिलीलीटर",
          "pc": r"pieces?|pcs?|টি|पीस", "pack": r"packets?|packs?|প্যাকেট|पैकेट", "box": r"box(?:es)?|বাক্স|डिब्बे?"}
-MONEY = r"(?:rupees?|rs\.?|inr|টাকা|रुपये|रुपए|रुपया|रुपएँ|रु\.?)"
+MONEY = r"(?:rupees?|rs\.?|inr|taka|rupay[ae]|টাকা|रुपये|रुपए|रुपया|रुपएँ|रु\.?)"
 PRODUCT_START = re.compile(
     r"^(?:(?:please\s+)?(?:add|create|register)\s+(?:a\s+)?(?:new\s+)?(?:product|item)\b"
     r"|(?:পণ্য|প্রোডাক্ট)\s+(?:যোগ করুন|যোগ করো)|নতুন\s+(?:পণ্য|প্রোডাক্ট)"
     r"|नया\s+(?:सामान|उत्पाद)|उत्पाद\s+जोड़ें)", re.I
 )
 PAYMENT_PATTERNS = {
-    "cash": r"\bcash\b|নগদ|नकद|कैश",
+    "cash": r"\b(?:cash|nogod|nogode|nagod|nakad|naqad)\b|নগদ|नकद|कैश",
     "upi": r"\bupi\b|ইউপিআই|यूपीआई",
-    "credit": r"\bcredit\b|বাকিতে|उधार",
+    "credit": r"\b(?:credit|bakite|udhaar|udhar)\b|বাকিতে|उधार",
 }
 PAYMENT_SPEECH_TERMS = {
     "bn": ["নগদ", "নগদে", "ইউপিআই", "বাকিতে"],
@@ -49,6 +51,16 @@ NO = ("no", "cancel", "stop", "don't save", "না", "বাতিল", "नह
 Kind = Literal["sale", "purchase", "expense", "credit", "collect", "stock", "pay_supplier", "product"]
 Intent = Literal["sale", "purchase", "expense", "credit", "collect", "stock", "pay_supplier", "product",
                  "inventory", "profit", "cash_flow", "simulate", "reorder", "summary", "sales_today", "unknown"]
+PRODUCT_INTENTS = {"sale", "purchase", "stock", "inventory"}
+
+ROMAN_STOCK_QUESTIONS = {
+    "bn": r"\b(?:koto|kotota|koto tuku|koto kg)\b.*\b(?:ache|achhe|ase|baki|mojut|stock)\b",
+    "hi": r"\bkitn[aei]\b.*\b(?:bacha|bachi|baaki|baki|hai|stock)\b",
+}
+ROMAN_SALES = {
+    "bn": r"\bbikr(?:i|ee|y)\s+kor(?:echi|echhi|lam)\b",
+    "hi": r"\b(?:becha|bechi|beche)\b",
+}
 
 TODAY_SALES_QUESTIONS = (
     ("bn", re.compile(r"(?=.*আজ)(?=.*বিক্রি)(?=.*(?:কি|কী|কত|কোন|জানাও|বলবে|দেখাও))")),
@@ -91,24 +103,12 @@ def command_language(text, fallback):
         return "as" if fallback == "as" or re.search(r"[ৰৱ]", text) else "bn"
     if re.search(r"[अ-ह]", text):
         return fallback if fallback in {"hi", "brx", "doi", "mai", "mr", "ne", "kok", "sa"} else "hi"
+    for code in ("bn", "hi"):
+        if re.search(ROMAN_STOCK_QUESTIONS[code], text) or re.search(ROMAN_SALES[code], text):
+            return code
     if re.match(r"(?:what|which|how|show|check|sold|add|record|i)\b", text):
         return "en"
     return fallback
-
-
-def contains(text, word):
-    return bool(re.search(r"(?<![A-Za-z0-9])" + re.escape(word) + r"(?![A-Za-z0-9])", text))
-
-
-def matches(text, products):
-    found = []
-    for p in products:
-        terms = [normalize(p["name"]), *map(normalize, p.get("aliases", []))]
-        term_sizes = [len(term) for term in terms if term and contains(text, term)]
-        if term_sizes:
-            found.append((max(term_sizes), p["id"]))
-    found.sort(reverse=True)
-    return found
 
 
 def numeric_text(text):
@@ -160,13 +160,13 @@ def parse(text, products, draft=None):
         ("cash_flow", r"cash flow|cash shortage|next week|ঘাটতি|আগামী সপ্তাহ|कैश फ्लो|अगले सप्ताह|नकदी"),
         ("profit", r"\bprofit\b|\bearn\b|লাভ|मुनाफ|लाभ"),
         ("reorder", r"reorder|what should i (?:buy|purchase)|কী কী মাল|क्या खरीद"),
-        ("inventory", r"how (?:much|many).*(?:left|stock|available)|check stock|inventory|কত.*(?:আছে|বাকি)|स्टॉक.*कितना|कितना.*(?:बचा|है)"),
+        ("inventory", r"how (?:much|many).*(?:left|stock|available)|check stock|inventory|কত.*(?:আছে|বাকি)|स्टॉक.*कितन|कितन[ाीे].*(?:बच|है)" + "|" + "|".join(ROMAN_STOCK_QUESTIONS.values())),
         ("summary", r"summary|report|today.s sales|বিক্রির রিপোর্ট|रिपोर्ट"),
         ("pay_supplier", r"paid (?:the )?supplier|supplier payment|সরবরাহকারীকে.*দিলাম|सप्लायर को"),
         ("collect", r"\b(?:received|collected)\b|(?:paid me)|(?:আমাকে.*দিল)|পেয়েছি|পেয়েছি|ने.*दिए|मिले"),
         ("purchase", r"\b(?:bought|purchased)\b|কিনেছি|ক্রয়|क्रय|खरीद|ख़रीद"),
         ("expense", r"\b(?:spent|expense)\b|খরচ|ব্যয়|खर्च|व्यय"),
-        ("sale", r"\b(?:sold|sale)\b|বিক্রি|बेच|बिक्री|விற்|అమ్మా|ಮಾರಾಟ"),
+        ("sale", r"\b(?:sold|sale)\b|বিক্রি|बेच|बिक्री|விற்|అమ్మా|ಮಾರಾಟ" + "|" + "|".join(ROMAN_SALES.values())),
         ("credit", r"\b(?:owes|owed|credit)\b|বাকি|उधार"),
         ("stock", r"(?:add|received).*stock|add.*inventory|স্টক.*যোগ|स्टॉक.*जोड़"),
     )
@@ -178,10 +178,21 @@ def parse(text, products, draft=None):
             return draft.model_copy(update={"payment": payment})
     if draft and (intent == "unknown" or (intent == "credit" and len(t.split()) <= 2)):
         intent = draft.intent
+    if intent == "unknown" and not draft:
+        name = catalog.name_key(text)
+        if catalog.is_grocery_name(text) or any(name in catalog.terms_for(product) for product in products):
+            intent = "inventory"
     result = draft.model_dump() if draft and intent == draft.intent else {"intent": intent}
-    products_found = matches(t, products)
-    if products_found and (len(products_found) == 1 or products_found[0][0] > products_found[1][0]):
-        result["product_id"] = products_found[0][1]
+    if intent in PRODUCT_INTENTS:
+        products_found = catalog.match_products(text, products)
+        if len(products_found) == 1:
+            result["product_id"] = products_found[0]["id"]
+            if draft and draft.intent == intent and missing(draft) == "product_id" and (
+                catalog.is_grocery_name(text) or catalog.name_key(text) in catalog.terms_for(products_found[0])
+            ):
+                return Interpretation.model_validate(result)
+        elif products_found or catalog.mentions_grocery(text):
+            result["product_id"] = None
     for canonical, pattern in UNITS.items():
         quantity = re.search(fr"({NUM})\s*(?:{pattern})(?![A-Za-z])", t)
         if quantity:
@@ -235,6 +246,7 @@ def missing(intent):
         "sale": ("product_id", "quantity", "unit_price", "payment"),
         "purchase": ("product_id", "quantity", "unit_price", "payment"),
         "stock": ("product_id", "quantity"),
+        "inventory": ("product_id",),
         "expense": ("label", "amount", "payment"),
         "credit": ("party", "amount"),
         "collect": ("party", "amount", "payment"),
@@ -287,7 +299,7 @@ def supported_language(value):
     return code if code in LANGUAGES else None
 
 
-async def openai_transcription(client, key, audio, language, payment):
+async def openai_transcription(client, key, audio, language, payment, terms=()):
     form = {"model": "gpt-transcribe", "response_format": "json"}
     if language and len(language) == 2:
         form["languages"] = ["or" if language == "od" else language]
@@ -296,6 +308,10 @@ async def openai_transcription(client, key, audio, language, payment):
         if language is None:
             words = [word for terms in PAYMENT_SPEECH_TERMS.values() for word in terms]
         form["keywords"] = words
+    elif terms:
+        form["keywords"] = list(terms)
+        form["prompt"] = ("This is speech from an Indian grocery shop. Keep the spoken language, product names, "
+                          "quantities, prices and units. Transcribe what was actually said.")
     response = await client.post("https://api.openai.com/v1/audio/transcriptions",
                                  headers={"Authorization": f"Bearer {key}"}, files={"file": audio}, data=form)
     response.raise_for_status()

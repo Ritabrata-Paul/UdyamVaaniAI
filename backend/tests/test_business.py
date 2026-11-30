@@ -69,6 +69,41 @@ def test_payment_follow_up_keeps_the_original_sale():
     assert ready.product_id == draft.product_id and ready.quantity == draft.quantity
 
 
+def test_grocery_names_match_saved_products_across_languages_without_custom_aliases():
+    products = [
+        {"id":"rice", "name":"Chawal", "aliases":[]},
+        {"id":"sugar", "name":"Chini", "aliases":[]},
+    ]
+    for phrase in ("rice", "চালের কত স্টক আছে?", "chaal koto ache?", "चावल कितना बचा है?"):
+        result = parse(phrase, products)
+        assert result.intent == "inventory" and result.product_id == "rice"
+    for phrase in ("sugar", "চিনি", "चीनी कितनी बची है?", "cheeni kitni bachi hai?"):
+        result = parse(phrase, products)
+        assert result.intent == "inventory" and result.product_id == "sugar"
+
+    draft = parse("I sold 2 kg at ₹50 per kg in cash", products)
+    assert missing(draft) == "product_id"
+    ready = parse("rice", products, draft)
+    assert ready.product_id == "rice" and ready.quantity == 2 and ready.unit_price == 50 and ready.payment == "cash"
+    roman = parse("2 kilo chini bechi at 50 rupaye per kilo nakad", products)
+    assert not missing(roman) and roman.product_id == "sugar" and roman.quantity == 2 and roman.unit_price == 50
+
+
+def test_similar_product_names_need_a_choice_and_keep_explicit_variants():
+    products = [
+        {"id":"basmati", "name":"Basmati Rice"},
+        {"id":"sona", "name":"Sona Masuri Rice"},
+        {"id":"sugar", "name":"White Sugar 1 kg"},
+    ]
+    assert missing(parse("চাল", products)) == "product_id"
+    assert parse("বাড়িতে বাসমতি চাল কত আছে?", products).product_id == "basmati"
+    assert missing(parse("Do I have brown sugar? Check stock", products)) == "product_id"
+    assert missing(parse("Sold rice and sugar", products)) == "product_id"
+    draft = parse("I sold something", products)
+    ready = parse("White Sugar 1 kg", products, draft)
+    assert ready.product_id == "sugar" and missing(ready) == "quantity"
+
+
 @pytest.mark.skipif(not os.getenv("DATABASE_URL"), reason="Requires the Supabase migration connection")
 def test_supabase_confirmation_is_atomic_idempotent_and_isolated():
     with integration_db() as db:
