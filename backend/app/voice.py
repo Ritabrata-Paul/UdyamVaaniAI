@@ -21,6 +21,8 @@ NUMBER_WORDS = {
     "ten": 10, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "hundred": 100,
     "এক": 1, "দুই": 2, "তিন": 3, "চার": 4, "পাঁচ": 5, "দশ": 10, "বিশ": 20, "পঞ্চাশ": 50,
     "একশো": 100, "দুশো": 200, "পাঁচশো": 500,
+    "পঁচিশ": 25, "পচিশ": 25, "ত্রিশ": 30, "পঁয়ত্রিশ": 35, "চল্লিশ": 40, "পঁয়তাল্লিশ": 45,
+    "ষাট": 60, "সত্তর": 70, "পঁচাত্তর": 75, "আশি": 80, "নব্বই": 90,
     "एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पांच": 5, "पाँच": 5, "दस": 10,
     "बीस": 20, "पचास": 50, "सौ": 100, "पाँच सौ": 500, "पांच सौ": 500,
 }
@@ -33,6 +35,12 @@ PRODUCT_START = re.compile(
     r"|(?:পণ্য|প্রোডাক্ট)\s+(?:যোগ করুন|যোগ করো)|নতুন\s+(?:পণ্য|প্রোডাক্ট)"
     r"|नया\s+(?:सामान|उत्पाद)|उत्पाद\s+जोड़ें)", re.I
 )
+PRODUCT_PRICE_LABELS = {
+    "unit_cost": r"buying (?:cost|price)|purchase price|cost per unit|(?:buying )?cost|পার কস্ট|কস্ট|কেনার দাম|ক্রয়মূল্য",
+    "unit_price": r"selling price(?: per unit)?|sale price|সেলিং প্রাইস|সেল প্রাইস|বিক্রির দাম|বিক্রয়মূল্য",
+}
+PRODUCT_PRICE_PREFIX = r"unit price|price per unit|একক প্রাইস|একক দাম|প্রতি এককের দাম|প্রতি কেজির দাম"
+PRICE_CONNECTOR = r"\s*(?:(?:is|was|হলো|হল|হচ্ছে)\s*|[:=]\s*)?"
 PAYMENT_PATTERNS = {
     "cash": r"\b(?:cash|nogod|nogode|nagod|nakad|naqad)\b|নগদ|नकद|कैश",
     "upi": r"\bupi\b|ইউপিআই|यूपीआई",
@@ -118,6 +126,32 @@ def numeric_text(text):
     return t
 
 
+def product_price_is_quantity(text):
+    t = numeric_text(text)
+    units = "|".join(UNITS.values())
+    return not re.search(fr"₹|{MONEY}", t) and bool(re.search(fr"{NUM}\s*(?:{units})(?!\w)", t))
+
+
+def parse_product_prices(text, product, field):
+    units = "|".join(UNITS.values())
+    rate = fr"(?:per|প্রতি)\s*(?:unit|একক|{units})"
+    value = fr"(?:{rate}\s+)?(?:₹\s*)?({NUM})(?:\s*{MONEY})?(?:\s+{rate})?"
+    labels = "|".join(PRODUCT_PRICE_LABELS.values())
+    clauses = re.split(fr"[,;।]|\.(?!\d)|\s+(?:and|এবং|আর)\s+(?=(?:{labels}))", text)
+    updates = {}
+    for clause in clauses:
+        clause = clause.strip()
+        for price_field, label in PRODUCT_PRICE_LABELS.items():
+            match = re.fullmatch(fr"(?:{label}){PRICE_CONNECTOR}{value}", clause)
+            if match and getattr(product, price_field) is None:
+                updates[price_field] = Decimal(match[1])
+    if not updates:
+        match = re.fullmatch(fr"(?:(?:{PRODUCT_PRICE_PREFIX}){PRICE_CONNECTOR})?{value}", text)
+        if match:
+            updates[field] = Decimal(match[1])
+    return product.model_copy(update=updates)
+
+
 def parse_product(text, product):
     """Accept a short answer to the current question. Longer descriptions use extraction."""
     text = text.strip()
@@ -141,9 +175,7 @@ def parse_product(text, product):
         if unit:
             return product.model_copy(update={"unit": unit.lastgroup})
     if field in ("unit_cost", "unit_price"):
-        value = re.fullmatch(fr"(?:₹\s*)?({NUM})(?:\s*{MONEY})?", t)
-        if value:
-            return product.model_copy(update={field: Decimal(value[1])})
+        return parse_product_prices(t, product, field)
     return product
 
 
@@ -362,7 +394,9 @@ async def structured_intent(client, key, model, text, products, draft):
         "Never guess missing numbers or payment method. Keep previous draft fields when the utterance answers a follow-up. "
         "Use product for adding a new item to the catalog, distinct from restocking. For product, label is the product name "
         "in the speaker's script, quantity is opening stock, unit_cost is the buying cost per unit, and unit_price is the "
-        "selling price per unit. Zero opening stock is valid when stated. Do not invent a stock unit, price, or product ID. "
+        "selling price per unit. Zero opening stock is valid when stated. A number directly followed by a stock unit "
+        "such as kg or কেজি, without a currency or per-unit phrase, is a quantity and cannot fill a price. "
+        "Do not invent a stock unit, price, or product ID. "
         "For a product draft, a short answer completes the first missing field in order: label, quantity, unit, unit_cost, unit_price. "
         "Use unknown for multiple independent writes or unrelated requests."
     )

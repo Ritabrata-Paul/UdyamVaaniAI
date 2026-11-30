@@ -10,7 +10,7 @@ from psycopg.types.json import Jsonb
 
 from backend.app.analytics import model
 from backend.app.preview import sample
-from backend.app.voice import decision, missing, parse
+from backend.app.voice import Interpretation, decision, missing, parse, product_price_is_quantity
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env.migrations")
 
@@ -67,6 +67,21 @@ def test_payment_follow_up_keeps_the_original_sale():
     ready = parse("আমি নগদে টাকা পেয়েছি।", products, draft)
     assert ready.payment == "cash"
     assert ready.product_id == draft.product_id and ready.quantity == draft.quantity
+
+
+def test_bengali_product_prices_distinguish_rupees_from_stock_units():
+    draft = Interpretation(intent="product", label="চিনি")
+    draft = parse("পঁচিশ কেজি", [], draft)
+    assert draft.quantity == 25 and draft.unit == "kg"
+    bad_price = "একক প্রাইস হলো পঁচিশ কেজি।"
+    assert product_price_is_quantity(bad_price) and parse(bad_price, [], draft) == draft
+    cost = parse("পার কস্ট হলো প্রতি কেজি পঞ্চাশ টাকা।", [], draft)
+    assert cost.unit_cost == 50 and missing(cost) == "unit_price"
+    complete = parse("সেলিং প্রাইস হলো আশি টাকা প্রতি কেজি।", [], cost)
+    assert complete.unit_price == 80 and not missing(complete)
+    assert parse("কেনার দাম ৫০ টাকা, বিক্রির দাম ৮০ টাকা", [], draft) == complete
+    assert parse("পার কস্ট হলো পঁয়তাল্লিশ টাকা", [], draft).unit_cost == 45
+    assert missing(parse("বিক্রির দাম ৮০ টাকা", [], draft)) == "unit_cost"
 
 
 def test_grocery_names_match_saved_products_across_languages_without_custom_aliases():

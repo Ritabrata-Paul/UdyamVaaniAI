@@ -256,13 +256,14 @@ try {
     for(const [value,reply] of [
       ["Lentils","How much stock are you starting with? Say the unit too."],
       ["20 kg","What do you pay per unit?"],
-      ["45","What is the selling price per unit?"],
+      ["একক প্রাইস হলো পঁচিশ কেজি।","কেনার দাম টাকায় বলুন, যেমন প্রতি কেজি ৫০ টাকা।"],
+      ["পার কস্ট হলো পঁয়তাল্লিশ টাকা","প্রতি এককের বিক্রির দাম কত?"],
     ]){
       await productCommand.fill(value);
       await productCommand.press("Enter");
       await expect(addProduct.getByText(reply,{exact:true})).toBeVisible();
     }
-    await productCommand.fill("60");
+    await productCommand.fill("সেলিং প্রাইস হলো ষাট টাকা");
     await productCommand.press("Enter");
     await expect(addProduct.locator(".action-summary")).toContainText("₹45");
     await expect(addProduct.locator(".action-summary")).toContainText("₹60");

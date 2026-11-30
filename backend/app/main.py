@@ -261,6 +261,14 @@ PRODUCT_QUESTIONS = {
     "unit_cost": ("What do you pay per unit?", "প্রতি একক কিনতে কত টাকা লাগে?", "एक इकाई खरीदने की लागत कितनी है?"),
     "unit_price": ("What is the selling price per unit?", "প্রতি এককের বিক্রির দাম কত?", "एक इकाई की बिक्री कीमत कितनी है?"),
 }
+PRODUCT_PRICE_UNIT_QUESTIONS = {
+    "unit_cost": ("Say the buying cost in rupees, for example ₹50 per kg.",
+                  "কেনার দাম টাকায় বলুন, যেমন প্রতি কেজি ৫০ টাকা।",
+                  "खरीद की कीमत रुपये में बताएं, जैसे 50 रुपये प्रति किलो।"),
+    "unit_price": ("Say the selling price in rupees, for example ₹80 per kg.",
+                   "বিক্রির দাম টাকায় বলুন, যেমন প্রতি কেজি ৮০ টাকা।",
+                   "बिक्री की कीमत रुपये में बताएं, जैसे 80 रुपये प्रति किलो।"),
+}
 UNKNOWN = ("Try recording a sale, checking stock, or asking about cash flow.",
            "বিক্রি লিখুন, মজুত দেখুন, অথবা নগদ প্রবাহ সম্পর্কে জিজ্ঞাসা করুন।",
            "बिक्री दर्ज करें, स्टॉक पूछें या नकदी के बारे में पूछें।")
@@ -432,6 +440,10 @@ async def interpret_command(body: Utterance, request: Request, data: dict, token
             pass
     missing = voice.missing(intent)
     if intent.intent == "product":
+        if (missing in PRODUCT_PRICE_UNIT_QUESTIONS and body.draft
+                and voice.missing(body.draft) in PRODUCT_PRICE_UNIT_QUESTIONS
+                and voice.product_price_is_quantity(text)):
+            return await reply("clarify", PRODUCT_PRICE_UNIT_QUESTIONS[missing], field=missing, draft=intent)
         needs_extraction = missing is not None and (not body.draft or intent == body.draft)
     else:
         needs_extraction = (intent.intent == "unknown" or missing in ("product_id", "label", "party")
