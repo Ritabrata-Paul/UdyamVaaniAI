@@ -2,6 +2,8 @@
 
 UdyamVaani is a voice-first shop workspace for recording sales and checking inventory, credit, and cash flow. The read-only demo uses sample shop data.
 
+[Open the live app](https://udyamvaani-ai.vercel.app) · [Try the demo without signing in](https://udyamvaani-ai.vercel.app/demo)
+
 ## Run the prototype
 
 From the project root, run:
