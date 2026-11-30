@@ -1,0 +1,153 @@
+import { chromium, expect } from "@playwright/test";
+
+const base = process.env.UDYAM_TEST_URL || "http://127.0.0.1:3000";
+const browser = await chromium.launch({ channel: process.env.UDYAM_BROWSER || "chrome" });
+try {
+  const page = await browser.newPage({ viewport:{width:1440,height:960} });
+  await page.goto(base, {waitUntil:"domcontentloaded"});
+  await expect(page.getByRole("heading",{name:"Run your shop in your own language."})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Your shop at a glance"})).toHaveCount(0);
+  await expect(page.locator('a[href="/demo"]')).toHaveCount(1);
+  await expect(page.getByRole("contentinfo").getByRole("link",{name:"Try the demo"})).toBeVisible();
+  await page.getByRole("link",{name:"Sign in",exact:true}).click();
+  await expect(page.getByRole("dialog",{name:"Sign in"})).toBeVisible();
+  await page.goBack();
+  await page.getByRole("link",{name:"Open your workspace"}).click();
+  await expect(page).toHaveURL(/\/workspace$/);
+  await expect(page.getByRole("heading",{name:"Open your shop"})).toBeVisible();
+  await expect(page.getByText("Annapurna Kirana", {exact:true})).toHaveCount(0);
+  await expect(page.getByRole("heading",{name:"Your shop at a glance"})).toHaveCount(0);
+  await expect(page.getByRole("navigation")).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Sign in",exact:true})).toHaveCount(1);
+  await expect(page.locator('a[href^="/demo"]')).toHaveCount(0);
+  await page.getByRole("link",{name:"UdyamVaani AI"}).click();
+  await page.getByRole("link",{name:"Try the demo"}).click();
+  await expect(page).toHaveURL(/\/demo$/);
+  await expect(page.getByText("Sample data · Read-only")).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Your shop at a glance"})).toBeVisible();
+  await expect(page.getByRole("button",{name:"New entry"})).toHaveCount(0);
+  await expect(page.getByRole("link",{name:"Demo account sign-in"})).toHaveCount(0);
+  await page.getByRole("button",{name:"Help & about"}).click();
+  await expect(page.getByRole("dialog").getByRole("link",{name:"Demo account sign-in"})).toHaveAttribute("href","/demo/accounts");
+  await page.getByRole("button",{name:"Close dialog"}).click();
+  await page.getByRole("button",{name:"Check rice stock"}).click();
+  await page.getByRole("button",{name:"Send command"}).click();
+  await expect(page.getByText("You have 35 kg of Rice in stock.")).toBeVisible();
+  await page.getByRole("button",{name:"Close dialog"}).click();
+  await page.getByRole("button",{name:"Business insights",exact:true}).click();
+  await page.getByRole("button",{name:"Run simulation"}).click();
+  await expect(page.getByText("Lowest balance with purchase")).toBeVisible();
+
+  const localePage = await browser.newPage({viewport:{width:1440,height:960}});
+  await localePage.goto(base+"/workspace#money",{waitUntil:"domcontentloaded"});
+  await expect(localePage.getByRole("heading",{name:"Open your shop"})).toBeVisible();
+  const portalLanguage = localePage.getByRole("combobox",{name:"Portal language"});
+  await expect(portalLanguage.locator("option")).toHaveCount(23);
+  const languageCodes = await portalLanguage.locator("option").evaluateAll(options=>options.map(option=>option.value));
+  for (const code of languageCodes.filter(code=>code!=="en")) {
+    await localePage.getByRole("combobox").selectOption(code);
+    await expect(localePage.locator(".access-panel h1")).not.toHaveText("Open your shop");
+  }
+  await localePage.getByRole("combobox").selectOption("bn");
+  await expect(localePage.getByRole("heading",{name:"আপনার দোকান খুলুন"})).toBeVisible();
+  await localePage.getByRole("button",{name:"সাইন ইন",exact:true}).click();
+  await expect(localePage.getByRole("dialog").getByLabel("ইমেইল")).toBeVisible();
+  await localePage.reload({waitUntil:"domcontentloaded"});
+  await expect(localePage.getByRole("combobox")).toHaveValue("bn");
+  await localePage.goto(base+"/demo#money",{waitUntil:"domcontentloaded"});
+  await expect(localePage.getByRole("button",{name:"বাকির খাতা"})).toHaveAttribute("aria-current","page");
+  await localePage.getByRole("button",{name:"সারসংক্ষেপ"}).click();
+  await expect(localePage.getByRole("heading",{name:"এক নজরে আপনার দোকান"})).toBeVisible();
+  await localePage.getByRole("button",{name:"সেটিংস",exact:true}).click();
+  await localePage.getByRole("main").getByRole("combobox").selectOption("hi");
+  await expect(localePage.getByRole("heading",{name:"पोर्टल की भाषा"})).toBeVisible();
+  await expect(localePage.getByRole("banner").getByRole("combobox")).toHaveValue("hi");
+  console.log("All 23 portal language choices, Bengali sign-in, reload persistence, and settings passed.");
+
+  const mobile = await browser.newPage({viewport:{width:390,height:844},isMobile:true,deviceScaleFactor:1,hasTouch:true});
+  await mobile.goto(base+"/demo",{waitUntil:"domcontentloaded"});
+  await expect(mobile.getByRole("heading",{name:"Your shop at a glance"})).toBeVisible();
+  await mobile.getByRole("button",{name:"Open menu"}).click();
+  await mobile.getByRole("button",{name:"Inventory",exact:true}).click();
+  await expect(mobile.getByRole("heading",{name:"Inventory",exact:true})).toBeVisible();
+  await expect(mobile.evaluate(()=>document.documentElement.scrollWidth)).resolves.toBe(390);
+  await mobile.getByRole("combobox").selectOption("ur");
+  await expect(mobile.locator(".app-shell")).toHaveAttribute("dir","rtl");
+  await mobile.locator(".mobile-menu").click();
+  await expect(mobile.locator(".sidebar")).toHaveClass(/is-open/);
+  await mobile.locator(".nav-link.active").click();
+  await expect(mobile.evaluate(()=>document.documentElement.scrollWidth)).resolves.toBe(390);
+
+  if (process.env.UDYAM_TEST_EMAIL && process.env.UDYAM_TEST_PASSWORD) {
+    await page.getByRole("link",{name:"My shop"}).click();
+    await expect(page.getByRole("heading",{name:"Open your shop"})).toBeVisible();
+    await page.getByRole("button",{name:"Sign in",exact:true}).click();
+    const signIn = page.getByRole("dialog");
+    await signIn.getByLabel("Email").fill(process.env.UDYAM_TEST_EMAIL);
+    await signIn.getByLabel("Password").fill(process.env.UDYAM_TEST_PASSWORD);
+    await signIn.getByRole("button",{name:"Sign in",exact:true}).click();
+    const setup = page.getByRole("dialog",{name:"Set up your shop"});
+    await expect(setup).toBeVisible({timeout:12000});
+    await setup.getByLabel("Shop name").fill("Browser verification shop");
+    await setup.getByRole("button",{name:"Create shop"}).click();
+    await expect(setup).toBeHidden();
+    await page.getByRole("button",{name:"Inventory",exact:true}).click();
+    await expect(page.getByText("No products to show.")).toBeVisible();
+    await page.getByRole("button",{name:"Add product"}).click();
+    await page.getByRole("dialog",{name:"Add product"}).getByRole("button",{name:"Enter manually"}).click();
+    const product = page.getByRole("dialog",{name:"New entry"});
+    await product.getByLabel("Product name",{exact:true}).fill("Rice");
+    await product.getByLabel("Opening stock").fill("35");
+    await product.getByLabel("Cost per unit").fill("37");
+    await product.getByLabel("Selling price per unit").fill("50");
+    await product.getByLabel("Other product names").fill("চাল");
+    await product.getByRole("button",{name:"Review entry"}).click();
+    await product.getByRole("button",{name:"Confirm and save"}).click();
+    await expect(page.getByRole("row").filter({hasText:"Rice"}).getByRole("cell",{name:"35 kg",exact:true})).toBeVisible();
+    await page.getByRole("button",{name:"Overview",exact:true}).click();
+    await page.getByRole("combobox",{name:"Portal language"}).selectOption("bn");
+    await page.getByRole("button",{name:"বিক্রি লিখুন",exact:true}).click();
+    const voice = page.getByRole("dialog");
+    const command = voice.getByRole("textbox",{name:"ব্যবসার নির্দেশ"});
+    await command.fill("আজ দশ কেজি চাল বিক্রি করেছি, প্রতি কেজি পঞ্চাশ টাকা।");
+    await voice.getByRole("button",{name:"নির্দেশ পাঠান"}).click();
+    await expect(voice.getByText("নগদ, ইউপিআই, নাকি বাকিতে?")).toBeVisible({timeout:12000});
+    await command.fill("নগদ");
+    await voice.getByRole("button",{name:"নির্দেশ পাঠান"}).click();
+    await expect(voice.getByRole("button",{name:"নিশ্চিত করে সংরক্ষণ করুন"})).toBeVisible({timeout:12000});
+    await expect(voice.getByText("25 kg",{exact:true})).toBeVisible();
+    await command.fill("হ্যাঁ");
+    await voice.getByRole("button",{name:"নির্দেশ পাঠান"}).click();
+    await expect(voice.getByText("সংরক্ষণ হয়েছে। Rice মজুতে এখন 25 kg আছে।")).toBeVisible({timeout:12000});
+    await voice.getByRole("button",{name:"ডায়ালগ বন্ধ করুন"}).click();
+    await page.getByRole("button",{name:"মজুত",exact:true}).click();
+    await expect(page.getByRole("row").filter({hasText:"Rice"}).getByRole("cell",{name:"25 kg",exact:true})).toBeVisible({timeout:12000});
+    await page.locator(".topbar select").selectOption("en");
+    await page.getByRole("button",{name:"Add product"}).click();
+    const addProduct=page.getByRole("dialog",{name:"Add product"});
+    const productCommand=addProduct.getByRole("textbox",{name:"Business command"});
+    for(const [value,reply] of [
+      ["Lentils","How much stock are you starting with? Say the unit too."],
+      ["20 kg","What do you pay per unit?"],
+      ["45","What is the selling price per unit?"],
+    ]){
+      await productCommand.fill(value);
+      await productCommand.press("Enter");
+      await expect(addProduct.getByText(reply,{exact:true})).toBeVisible();
+    }
+    await productCommand.fill("60");
+    await productCommand.press("Enter");
+    await expect(addProduct.locator(".action-summary")).toContainText("₹45");
+    await expect(addProduct.locator(".action-summary")).toContainText("₹60");
+    await expect(page.locator("table tr").filter({hasText:"Lentils"})).toHaveCount(0);
+    await addProduct.getByRole("button",{name:"Confirm and save"}).click();
+    await expect(addProduct.getByText("Saved to your shop records.")).toBeVisible();
+    await addProduct.getByRole("button",{name:"Close dialog"}).click();
+    await expect(page.getByRole("row").filter({hasText:"Lentils"}).getByRole("cell",{name:"20 kg",exact:true})).toBeVisible();
+    console.log("Supabase sign-in, product form, Bengali sale, guided product entry, and persisted stock passed.");
+  }
+  console.log("Landing page, sign-in gate, separate read-only demo, voice command, simulation, and mobile inventory passed.");
+} finally {
+  await browser.close();
+}
+

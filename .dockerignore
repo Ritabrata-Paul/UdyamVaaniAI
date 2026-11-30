@@ -1,0 +1,13 @@
+.git
+.agents
+skills-lock.json
+.venv
+.pytest_cache
+.env*
+**/.env*
+**/__pycache__
+**/node_modules
+**/.next
+**/*.tsbuildinfo
+**/playwright-report
+**/test-results

@@ -1,0 +1,16 @@
+.env
+.env.*
+!/.env.example
+.agents/
+skills-lock.json
+.venv/
+__pycache__/
+.pytest_cache/
+node_modules/
+.next/
+*.log
+playwright-report/
+test-results/
+*.tsbuildinfo
+supabase/.temp/
+

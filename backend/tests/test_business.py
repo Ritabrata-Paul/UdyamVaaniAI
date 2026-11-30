@@ -1,0 +1,160 @@
+import os
+from pathlib import Path
+from uuid import uuid4
+from contextlib import contextmanager
+
+import psycopg
+import pytest
+from dotenv import load_dotenv
+from psycopg.types.json import Jsonb
+
+from backend.app.analytics import model
+from backend.app.preview import sample
+from backend.app.voice import decision, missing, parse
+
+load_dotenv(Path(__file__).resolve().parents[2] / ".env.migrations")
+
+
+@contextmanager
+def integration_db():
+    try:
+        conn = psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=7)
+    except psycopg.OperationalError:
+        pytest.fail("Could not reach the configured Supabase database.", pytrace=False)
+    with conn:
+        yield conn
+
+
+@pytest.mark.parametrize("command", [
+    "Sold 10 kg of rice at ₹50 per kg",
+    "আজ দশ কেজি চাল বিক্রি করেছি, প্রতি কেজি পঞ্চাশ টাকা।",
+    "दस किलो चावल पचास रुपये प्रति किलो बेचा।",
+])
+def test_sale_clarifies_payout_and_preserves_items(command):
+    products = sample()["products"]
+    intent = parse(command, products)
+    assert intent.intent == "sale"
+    assert intent.product_id == "rice"
+    assert intent.quantity == 10
+    assert intent.unit_price == 50
+    assert missing(intent) == "payment"
+    ready = parse("নগদ", products, intent)
+    assert ready.quantity == 10 and ready.unit_price == 50
+    assert ready.payment == "cash" and not missing(ready)
+    assert decision("হ্যাঁ।") is True
+    assert decision("नहीं।") is False
+
+
+def test_projection_delays_customer_credit_until_the_due_date():
+    data = sample()
+    forecast = model(data, 10000)["forecast"]
+    assert forecast["closing"] - forecast["scenario_closing"] == 10000
+    assert forecast["scenario_minimum"] < 0
+    balances_before = [item.copy() for item in data["balances"]]
+    dashboard = model(data)
+    assert data["balances"] == balances_before
+    assert dashboard["metrics"]["credit"] == 2550
+    assert dashboard["metrics"]["cash"] == data["cash"]
+    assert any(p["low"] for p in dashboard["products"])
+
+
+def test_payment_follow_up_keeps_the_original_sale():
+    products = sample()["products"]
+    draft = parse("Sold 10 kg of rice at ₹50 per kg", products)
+    for answer in ("মগধ।", "আমি Nabad-এ টাকা পেয়েছি।", "cash or UPI"):
+        unresolved = parse(answer, products, draft)
+        assert unresolved == draft
+    ready = parse("আমি নগদে টাকা পেয়েছি।", products, draft)
+    assert ready.payment == "cash"
+    assert ready.product_id == draft.product_id and ready.quantity == draft.quantity
+
+
+@pytest.mark.skipif(not os.getenv("DATABASE_URL"), reason="Requires the Supabase migration connection")
+def test_supabase_confirmation_is_atomic_idempotent_and_isolated():
+    with integration_db() as db:
+        try:
+            owner, outsider, legacy_shop = uuid4(), uuid4(), uuid4()
+            db.execute("insert into auth.users(id) values (%s),(%s)", (owner, outsider))
+            db.execute(
+                "insert into udyam_private.shops(id,owner_id,name,opening_cash,is_demo) values (%s,%s,'Old practice shop',3500,true)",
+                (legacy_shop,owner),
+            )
+            db.execute("set local role authenticated")
+
+            def login(user):
+                db.execute("select set_config('request.jwt.claim.sub',%s,true)", (str(user),))
+
+            def dashboard():
+                return db.execute("select public.uv_snapshot()").fetchone()[0]
+
+            def propose(key, action):
+                return db.execute("select public.uv_prepare(%s,%s)", (key,Jsonb(action))).fetchone()[0]
+
+            def resolve(action, confirm=True):
+                return db.execute("select public.uv_resolve(%s,%s)", (action,confirm)).fetchone()[0]
+
+            login(owner)
+            assert dashboard() is None
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), db.transaction():
+                db.execute("select public.uv_snapshot(%s)",(legacy_shop,))
+            with pytest.raises(psycopg.errors.InvalidParameterValue), db.transaction():
+                db.execute("select public.uv_workspace('Practice shop',3500,true)")
+
+            shop = db.execute("select public.uv_workspace('Integration shop',3500,false)").fetchone()[0]
+            empty = dashboard()
+            assert not empty["products"] and not empty["entries"] and not empty["balances"]
+            product = propose(uuid4(),dict(kind="product",label="Rice",unit="kg",quantity=35,
+                unit_price=50,unit_cost=37,threshold=10))
+            resolve(product["id"])
+            before = dashboard()
+            rice = next(p for p in before["products"] if p["name"] == "Rice")
+            fields = dict(kind="sale",product_id=rice["id"],quantity=10,unit_price=50,payment="cash",unit="kg")
+            key = uuid4()
+            proposed = propose(key,fields)
+            stale = propose(uuid4(),{**fields,"quantity":30})
+            assert proposed == propose(key,fields)
+            assert dashboard()["cash"] == before["cash"]
+            assert proposed["summary"]["amount"] == 500
+            action_id = proposed["id"]
+
+            login(outsider)
+            assert dashboard() is None
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), db.transaction():
+                resolve(action_id)
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), db.transaction():
+                db.execute("select * from udyam_private.products")
+
+            login(owner)
+            completed = resolve(action_id)
+            assert completed == resolve(action_id)
+            assert completed["status"] == "confirmed"
+            after = dashboard()
+            assert after["cash"] == before["cash"] + 500
+            assert next(p["stock"] for p in after["products"] if p["id"]==rice["id"]) == 25
+            assert sum(e["action_id"]==action_id for e in after["entries"]) == 1
+
+            with pytest.raises(psycopg.errors.InvalidParameterValue), db.transaction():
+                resolve(stale["id"])
+            assert dashboard() == after
+
+            credit = propose(uuid4(),dict(kind="credit",party="New Customer",amount=300))
+            resolve(credit["id"])
+            assert dashboard()["cash"] == after["cash"]
+            payment = propose(uuid4(),dict(kind="collect",party="new customer",amount=150,payment="upi"))
+            resolve(payment["id"])
+            assert dashboard()["cash"] == after["cash"] + 150
+            assert next(b["outstanding"] for b in dashboard()["balances"] if b["party"]=="New Customer") == 150
+
+            cancel = propose(uuid4(),dict(kind="expense",label="Test expense",amount=50,payment="cash"))
+            assert resolve(cancel["id"],False)["status"] == "cancelled"
+            assert resolve(cancel["id"])["status"] == "cancelled"
+            assert dashboard()["cash"] == after["cash"] + 150
+
+            again = db.execute("select public.uv_workspace('Integration shop',0,false)").fetchone()[0]
+            assert again == shop
+            assert dashboard()["cash"] == after["cash"] + 150
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), db.transaction():
+                db.execute("select public.uv_resolve(%s,true,%s)",(action_id,legacy_shop))
+        finally:
+            db.rollback()
+
