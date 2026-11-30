@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { Session } from "@supabase/supabase-js";
+import { isAuthApiError, type Session } from "@supabase/supabase-js";
 import {
   AudioLines, Bell, CalendarDays, ChartNoAxesCombined, ChevronDown, CircleHelp, Globe2,
   LayoutDashboard, LogIn, LogOut, Menu, Mic, Package, Plus, ReceiptText,
@@ -49,9 +49,18 @@ function Auth({ mode,setMode,onAuthed,linkError }: {mode:AuthMode;setMode:(mode:
   const [busy,setBusy]=useState(false);
   const [message,setMessage]=useState("");
   const [error,setError]=useState(linkError);
+  const [resendSeconds,setResendSeconds]=useState(0);
+  const resendDeadline=useRef(0);
+  useEffect(()=>{
+    if(!resendSeconds)return;
+    const timer=setTimeout(()=>setResendSeconds(Math.max(0,Math.ceil((resendDeadline.current-Date.now())/1000))),1000);
+    return ()=>clearTimeout(timer);
+  },[resendSeconds]);
+  function startResendWait(){resendDeadline.current=Date.now()+60_000;setResendSeconds(60);}
   function change(next:AuthMode){setMessage("");setError("");setMode(next);}
   async function auth(e:FormEvent<HTMLFormElement>){
     e.preventDefault();
+    if(busy||(mode==="resend"&&Date.now()<resendDeadline.current))return;
     if(!supabase){setError("Supabase is not configured.");return;}
     const values=new FormData(e.currentTarget);
     const email=String(values.get("email")||"").trim(), password=String(values.get("password")||"");
@@ -65,6 +74,7 @@ function Auth({ mode,setMode,onAuthed,linkError }: {mode:AuthMode;setMode:(mode:
       }else if(mode==="resend"){
         const {error}=await supabase.auth.resend({type:"signup",email,options:{emailRedirectTo:redirectTo}});
         if(error)throw error;
+        startResendWait();
         setMessage("If confirmation is still needed, check your email for a new link.");
       }else if(mode==="reset"){
         const {error}=await supabase.auth.updateUser({password});
@@ -74,7 +84,11 @@ function Auth({ mode,setMode,onAuthed,linkError }: {mode:AuthMode;setMode:(mode:
         const {data,error}=await supabase.auth.signUp({email,password,options:{emailRedirectTo:redirectTo}});
         if(error)throw error;
         if(data.session)onAuthed();
-        else setMessage("Check your email to confirm your account, then sign in.");
+        else {
+          setMode("resend");
+          startResendWait();
+          setMessage("Check your email to confirm your account, then sign in.");
+        }
       }else{
         const {data,error}=await supabase.auth.signInWithPassword({email,password});
         if(error)throw error;
@@ -85,15 +99,30 @@ function Auth({ mode,setMode,onAuthed,linkError }: {mode:AuthMode;setMode:(mode:
         }
         onAuthed();
       }
-    }catch(e){setError((e as Error).message);}
+    }catch(e){
+      if(isAuthApiError(e)&&e.code==="email_not_confirmed"&&mode==="in"){
+        setMode("resend");
+        setError("Confirm your email first. You can request another confirmation link below.");
+      }else if(isAuthApiError(e)&&e.status===429&&(mode==="up"||mode==="resend")){
+        setMode("resend");
+        startResendWait();
+        setError(e.code==="over_email_send_rate_limit"
+          ?"The email sending limit was reached. Try again later."
+          :"Too many requests. Wait before requesting another confirmation link.");
+      }else setError((e as Error).message);
+    }
     finally{setBusy(false);}
   }
   return <form className="form" onSubmit={auth}>
     {mode==="in" && <p className="form-note">{t("Sign in with your email to open your own shop workspace.")}</p>}
+    {mode==="resend" && <p className="form-note">{t("Check your spam folder and make sure the email address is correct.")}</p>}
     {error&&<Notice>{t(error)}</Notice>}{message&&<div className="success-inline" role="status">{t(message)}</div>}
     {mode!=="reset"&&<label>{t("Email")}<input autoComplete="email" name="email" type="email" placeholder="you@example.com" value={email} onChange={e=>setEmail(e.target.value)} required/></label>}
     {mode!=="forgot"&&mode!=="resend"&&<label>{t("Password")}<input autoComplete={mode==="in"?"current-password":"new-password"} name="password" type="password" minLength={mode==="in"?1:8} required/></label>}
-    <button className="primary" disabled={busy}>{busy?t("Please wait…"):mode==="forgot"?t("Send reset link"):t(authTitles[mode])}</button>
+    <button className="primary" disabled={busy||(mode==="resend"&&resendSeconds>0)}>
+      {busy?t("Please wait…"):mode==="forgot"?t("Send reset link"):t(authTitles[mode])}
+      {mode==="resend"&&resendSeconds>0&&` (${resendSeconds}s)`}
+    </button>
     {mode!=="reset"&&<div className="inline-actions auth-links">
       {mode==="in"?<><button type="button" className="text-button" disabled={busy} onClick={()=>change("up")}>{t("Create an account")}</button>
         <button type="button" className="text-button" disabled={busy} onClick={()=>change("forgot")}>{t("Forgot password?")}</button></>

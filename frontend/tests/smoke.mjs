@@ -31,10 +31,16 @@ try {
   await expect(page.locator('a[href^="/demo"]')).toHaveCount(0);
 
   const authPage = await browser.newPage({viewport:{width:390,height:844}});
+  await authPage.clock.install();
   const redirects = new Map();
+  let resendRequests = 0;
   await authPage.route(/\/auth\/v1\/(signup|resend|recover)\b/, async route=>{
     const url = new URL(route.request().url());
     redirects.set(url.pathname.split("/").at(-1),url.searchParams.get("redirect_to"));
+    if(url.pathname.endsWith("/resend") && ++resendRequests===2){
+      await route.fulfill({status:429,json:{error_code:"over_email_send_rate_limit",msg:"email rate limit exceeded"}});
+      return;
+    }
     await route.fulfill({json:{id:"auth-link-test",email:"owner@example.com",app_metadata:{},user_metadata:{}}});
   });
   await authPage.goto(new URL("/#error=access_denied&error_code=otp_expired",base).href,{waitUntil:"domcontentloaded"});
@@ -46,10 +52,17 @@ try {
   await authDialog.getByLabel("Password").fill("temporary-test-password");
   await authDialog.getByRole("button",{name:"Create your account"}).click();
   await expect(authDialog.getByText("Check your email to confirm your account, then sign in.")).toBeVisible();
-  await authDialog.getByRole("button",{name:"Resend confirmation email"}).click();
+  await expect(authDialog).toHaveAccessibleName("Resend confirmation email");
   await expect(authDialog.getByLabel("Email")).toHaveValue("owner@example.com");
-  await authDialog.getByRole("button",{name:"Resend confirmation email"}).click();
+  const resend = authDialog.getByRole("button",{name:/Resend confirmation email/});
+  await expect(resend).toBeDisabled();
+  await authPage.clock.fastForward(61_000);
+  await resend.click();
   await expect(authDialog.getByText("If confirmation is still needed, check your email for a new link.")).toBeVisible();
+  await expect(resend).toBeDisabled();
+  await authPage.clock.fastForward(61_000);
+  await resend.click();
+  await expect(authDialog.getByText("The email sending limit was reached. Try again later.")).toBeVisible();
   await authDialog.getByRole("button",{name:"Back to sign in"}).click();
   await authDialog.getByRole("button",{name:"Forgot password?"}).click();
   await authDialog.getByRole("button",{name:"Send reset link"}).click();
