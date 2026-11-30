@@ -458,7 +458,7 @@ async def interpret_command(body: Utterance, request: Request, data: dict, token
                 and voice.missing(body.draft) in PRODUCT_PRICE_UNIT_QUESTIONS
                 and voice.product_price_is_quantity(text)):
             return await reply("clarify", PRODUCT_PRICE_UNIT_QUESTIONS[missing], field=missing, draft=intent)
-        needs_extraction = missing is not None and (not body.draft or intent == body.draft)
+        needs_extraction = missing is not None and (not body.draft or missing == voice.missing(body.draft))
     else:
         needs_extraction = (intent.intent == "unknown" or missing in ("product_id", "label", "party")
                             or (missing is not None and code != "en" and not body.translated_audio))
@@ -533,9 +533,11 @@ async def interpret_command(body: Utterance, request: Request, data: dict, token
             values = intent.model_dump(exclude={"intent"},exclude_none=True)
             if intent.intent == "product":
                 action = Action(kind="product", label=intent.label, unit=intent.unit, quantity=intent.quantity,
-                                unit_cost=intent.unit_cost, unit_price=intent.unit_price, threshold=5, lead_days=3)
+                                unit_cost=intent.unit_cost, unit_price=intent.unit_price,
+                                threshold=intent.threshold if intent.threshold is not None else 5, lead_days=3)
             else:
                 values.pop("unit_cost", None)
+                values.pop("threshold", None)
                 if intent.intent == "credit":
                     values.pop("payment",None)
                 action = Action(kind=intent.intent,**values)

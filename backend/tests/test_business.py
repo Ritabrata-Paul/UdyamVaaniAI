@@ -45,6 +45,16 @@ def test_sale_clarifies_payout_and_preserves_items(command):
     assert decision("नहीं।") is False
 
 
+def test_product_reorder_level_is_distinct_from_opening_stock():
+    command = ("एक काम करना है, मैचबॉक्स 100 पीसेस का, इच जो मैचेस बॉक्स है उसका कॉस्ट होगा एक रुपये, "
+               "और उसका सेलिंग प्राइस होगा दो रुपये, और उसका रिकॉर्डर लेवल है उसका है 20, 20 है।")
+    product = parse(command, [], Interpretation(intent="product"))
+    assert (product.quantity, product.unit, product.threshold) == (100, "pc", 20)
+    assert parse("reorder level zero", [], product).threshold == 0
+    assert parse("রিঅর্ডার লেভেল ১২", [], product).threshold == 12
+    assert parse("matchboxes", [], product).threshold == 20
+
+
 def test_projection_delays_customer_credit_until_the_due_date():
     data = sample()
     forecast = model(data, 10000)["forecast"]

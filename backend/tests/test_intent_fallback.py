@@ -7,6 +7,33 @@ from backend.app import main
 from backend.app.preview import sample
 
 
+def test_product_proposal_uses_spoken_reorder_level(monkeypatch):
+    async def snapshot(request, token):
+        return sample()
+
+    async def prepare(proposal, request, token):
+        summary = proposal.action.model_dump()
+        summary["amount"] = 0
+        return {"status": "pending", "summary": summary}
+
+    monkeypatch.setattr(main, "snapshot", snapshot)
+    monkeypatch.setattr(main, "prepare", prepare)
+
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as client:
+            monkeypatch.setattr(main.app.state, "http", client, raising=False)
+            draft = {"intent": "product", "label": "Matchboxes", "quantity": 100, "unit": "pc", "unit_cost": 1}
+            for command, expected in [("2, reorder level 20", 20), ("2, reorder level 0", 0), ("2", 5)]:
+                response = await client.post("/api/v1/voice/interpret", headers={"Authorization": "Bearer test"},
+                                             json={"text": command, "draft": draft})
+                assert response.status_code == 200
+                summary = response.json()["action"]["summary"]
+                assert float(summary["threshold"]) == expected
+                assert float(summary["quantity"]) == 100
+
+    asyncio.run(exercise())
+
+
 def test_openai_is_used_for_unknown_intent_and_can_fail_safely(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-openrouter")
     monkeypatch.setattr(main, "OPENAI", "test-openai")
