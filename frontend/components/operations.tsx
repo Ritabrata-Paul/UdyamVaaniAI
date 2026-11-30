@@ -4,7 +4,7 @@ import { useRef, useState, type FormEvent } from "react";
 import {
   Banknote, CircleAlert, Download, Package, Plus, Search, UserRound, Wallet, X,
 } from "lucide-react";
-import { api, currency, dayLabel, entryLabels, type Action, type ActionInput, type Dashboard, type Forecast, type Kind } from "../lib/data";
+import { api, currency, dayLabel, entryLabels, type Action, type ActionInput, type Balance, type Dashboard, type Entry, type Forecast, type Kind, type Product } from "../lib/data";
 import { paymentLabel, usePortalTranslation } from "../lib/portal-i18n";
 import { ForecastGraph, InsightAssumptions, Transactions } from "./dashboard";
 
@@ -31,13 +31,13 @@ export function ActionSummary({ action }: {action:Action}) {
   </div>;
 }
 
-export function EntryForm({ data, starting, initialParty, token, onSaved, onClose }: {
-  data:Dashboard; starting:Kind; initialParty?:string; token:string; onSaved:()=>void; onClose:()=>void;
+export function EntryForm({ data, starting, initialParty, initialAction, token, onSaved, onClose }: {
+  data:Dashboard; starting:Kind; initialParty?:string; initialAction?:ActionInput; token:string; onSaved:()=>void; onClose:()=>void;
 }) {
   const { t }=usePortalTranslation();
   const [kind,setKind]=useState(starting);
-  const [productId,setProductId]=useState("");
-  const [payment,setPayment]=useState("cash");
+  const [productId,setProductId]=useState(initialAction?.product_id || "");
+  const [payment,setPayment]=useState(initialAction?.payment || "cash");
   const [proposal,setProposal]=useState<Action | null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
@@ -47,6 +47,7 @@ export function EntryForm({ data, starting, initialParty, token, onSaved, onClos
   const partyNeeded=kind==="credit" || kind==="collect" || kind==="pay_supplier" || (productBased && !stock && payment==="credit");
   const methodNeeded=productBased&&!stock || ["expense","collect","pay_supplier"].includes(kind);
   const selected=data.products.find(p=>p.id===productId);
+  const previous=initialAction?.kind===kind?initialAction:undefined;
   const eligible=data.balances.filter(row=>row.side===(kind==="pay_supplier"?"supplier":"customer"));
 
   async function submit(e:FormEvent<HTMLFormElement>) {
@@ -95,36 +96,36 @@ export function EntryForm({ data, starting, initialParty, token, onSaved, onClos
         {Object.entries(entryLabels).map(([id,label])=><option key={id} value={id}>{t(label)}</option>)}</select></label>
       <div className="form-fields" key={kind}>
         {product && <>
-          <label>{t("Product name")}<input name="label" maxLength={100} placeholder={t("e.g. Basmati rice")} required/></label>
-          <div className="form-grid"><label>{t("Stock unit")}<select name="unit" defaultValue="kg">
+          <label>{t("Product name")}<input name="label" defaultValue={previous?.label} maxLength={100} placeholder={t("e.g. Basmati rice")} required/></label>
+          <div className="form-grid"><label>{t("Stock unit")}<select name="unit" defaultValue={previous?.unit || "kg"}>
             <option value="kg">{t("Kilogram (kg)")}</option><option value="g">{t("Gram (g)")}</option><option value="L">{t("Litre (L)")}</option><option value="ml">{t("Millilitre (ml)")}</option>
             <option value="pc">{t("Piece")}</option><option value="pack">{t("Pack")}</option><option value="box">{t("Box")}</option></select></label>
-            <label>{t("Opening stock")}<input name="quantity" type="number" min="0" step="0.001" defaultValue="0" required/></label></div>
-          <div className="form-grid"><label>{t("Cost per unit (₹)")}<input name="unit_cost" type="number" min="0" step="0.0001" required/></label>
-            <label>{t("Selling price per unit (₹)")}<input name="unit_price" type="number" min="0" step="0.01" required/></label></div>
-          <div className="form-grid"><label>{t("Reorder level")}<input name="threshold" type="number" min="0" step="0.001" defaultValue="5" required/></label>
-            <label>{t("Supplier lead time (days)")}<input name="lead_days" type="number" min="1" max="90" step="1" defaultValue="3" required/></label></div>
-          <label>{t("Other product names (optional)")}<input name="aliases" placeholder={t("Names separated by commas")} /></label>
+            <label>{t("Opening stock")}<input name="quantity" type="number" min="0" step="0.001" defaultValue={previous?.quantity ?? 0} required/></label></div>
+          <div className="form-grid"><label>{t("Cost per unit (₹)")}<input name="unit_cost" type="number" min="0" step="0.0001" defaultValue={previous?.unit_cost ?? undefined} required/></label>
+            <label>{t("Selling price per unit (₹)")}<input name="unit_price" type="number" min="0" step="0.01" defaultValue={previous?.unit_price ?? undefined} required/></label></div>
+          <div className="form-grid"><label>{t("Reorder level")}<input name="threshold" type="number" min="0" step="0.001" defaultValue={previous?.threshold ?? 5} required/></label>
+            <label>{t("Supplier lead time (days)")}<input name="lead_days" type="number" min="1" max="90" step="1" defaultValue={previous?.lead_days ?? 3} required/></label></div>
+          <label>{t("Other product names (optional)")}<input name="aliases" defaultValue={previous?.aliases?.join(", ")} placeholder={t("Names separated by commas")} /></label>
         </>}
         {productBased && <>
           <label>{t("Product")}<select name="product_id" value={productId} onChange={e=>setProductId(e.target.value)} required>
             <option value="">{t("Select a product")}</option>{data.products.map(p=><option value={p.id} key={p.id}>{p.name} · {p.stock} {p.unit}</option>)}</select></label>
           {!data.products.length && <p className="form-note">{t("Choose Product added to create your first product.")}</p>}
-          <div className={stock?"":"form-grid"}><label>{t("Quantity")} {selected ? "("+selected.unit+")":""}<input name="quantity" type="number" min="0.001" step="0.001" required/></label>
-            {!stock && <label>{t("Price per unit (₹)")}<input key={productId} name="unit_price" type="number" min="0.01" step="0.01" defaultValue={purchase?undefined:selected?.price} required/></label>}</div>
+          <div className={stock?"":"form-grid"}><label>{t("Quantity")} {selected ? "("+selected.unit+")":""}<input name="quantity" type="number" min="0.001" step="0.001" defaultValue={previous?.quantity ?? undefined} required/></label>
+            {!stock && <label>{t("Price per unit (₹)")}<input key={productId} name="unit_price" type="number" min="0.01" step="0.01" defaultValue={(previous?.product_id===productId?previous?.unit_price:undefined) ?? (purchase?selected&&Number(selected.cost.toFixed(2)):selected?.price)} required/></label>}</div>
           {selected && <input type="hidden" name="unit" value={selected.unit}/>}
         </>}
-        {kind==="expense" && <label>{t("Description")}<input name="label" placeholder={t("e.g. Transport")} maxLength={100} required/></label>}
-        {!productBased && !product && <label>{t("Amount (₹)")}<input name="amount" type="number" min="0.01" step="0.01" required/></label>}
+        {kind==="expense" && <label>{t("Description")}<input name="label" defaultValue={previous?.label} placeholder={t("e.g. Transport")} maxLength={100} required/></label>}
+        {!productBased && !product && <label>{t("Amount (₹)")}<input name="amount" type="number" min="0.01" step="0.01" defaultValue={previous?.amount ?? undefined} required/></label>}
         {methodNeeded && <label>{t("Payment method")}<select name="payment" value={payment} onChange={e=>setPayment(e.target.value)}>
           <option value="cash">{t("Cash")}</option><option value="upi">{t("UPI")}</option>
           {(kind==="sale" || purchase) && <option value="credit">{t("On credit")}</option>}</select></label>}
         {partyNeeded && <label>{purchase || kind==="pay_supplier" ? t("Supplier name") : t("Customer name")}
           {(kind==="collect" || kind==="pay_supplier") && eligible.length
-            ? <select name="party" defaultValue={initialParty||""} required><option value="">{t("Select an account")}</option>
+            ? <select name="party" defaultValue={previous?.party||initialParty||""} required><option value="">{t("Select an account")}</option>
               {[...new Set(eligible.map(row=>row.party))].map(party=><option key={party}>{party}</option>)}</select>
-            : <input name="party" defaultValue={initialParty} maxLength={100} required/>}</label>}
-        {(kind==="credit" || payment==="credit") && <label>{t("Due date (optional)")}<input name="due_on" type="date"/></label>}
+            : <input name="party" defaultValue={previous?.party||initialParty} maxLength={100} required/>}</label>}
+        {(kind==="credit" || payment==="credit") && <label>{t("Due date (optional)")}<input name="due_on" type="date" defaultValue={previous?.due_on ?? undefined}/></label>}
       </div>
       <div className="dialog-actions"><button className="secondary" type="button" onClick={onClose}>{t("Close")}</button>
         <button className="primary" disabled={busy} type="submit">{busy?t("Checking…"):t("Review entry")}</button></div>
@@ -132,14 +133,54 @@ export function EntryForm({ data, starting, initialParty, token, onSaved, onClos
   </div>;
 }
 
-export function AllTransactions({ data, onAdd }: {data:Dashboard;onAdd?:()=>void}) {
+export type EditableRecord = {kind:"product";row:Product}|{kind:"transaction";row:Entry}|{kind:"credit";row:Balance};
+
+export function RecordEditor({ record, token, shop, onSaved }: {
+  record:EditableRecord;token:string;shop:string;onSaved:()=>void;
+}) {
+  const {t}=usePortalTranslation();
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const product=record.kind==="product"?record.row:null;
+  async function save(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields=Object.fromEntries(new FormData(event.currentTarget));
+    if(product){
+      if(String(fields.name).trim()===product.name)delete fields.name;
+      for(const key of ["cost","price","threshold"] as const){
+        if(Number(fields[key])===product[key])delete fields[key];
+      }
+    }
+    setBusy(true);setError("");
+    try {
+      await api(`business/records/${record.kind}/${record.row.id}`,token,"PATCH",fields,shop);
+      onSaved();
+    } catch(e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+  return <form className="form" onSubmit={save}>
+    {error&&<Notice>{t(error)}</Notice>}
+    {product&&<>
+      <label>{t("Product name")}<input name="name" maxLength={100} required defaultValue={product.name}/></label>
+      <div className="form-grid">
+        <label>{t("Cost per unit (₹)")}<input name="cost" type="number" min="0" step="0.0001" required defaultValue={product.cost}/></label>
+        <label>{t("Selling price per unit (₹)")}<input name="price" type="number" min="0" step="0.01" required defaultValue={product.price}/></label>
+      </div>
+      <label>{t("Reorder level")}<input name="threshold" type="number" min="0" step="0.001" required defaultValue={product.threshold}/></label>
+    </>}
+    <label>{t("Note")}<textarea name="note" maxLength={500} rows={3} defaultValue={record.row.note ?? ""}/></label>
+    <button className="primary" disabled={busy}>{t("Save changes")}</button>
+  </form>;
+}
+
+export function AllTransactions({ data, onAdd, onEdit }: {data:Dashboard;onAdd?:()=>void;onEdit?:(record:EditableRecord)=>void}) {
   const { t }=usePortalTranslation();
   const [query,setQuery]=useState("");
   const [kind,setKind]=useState("all");
   const rows=data.entries.filter(e=>(kind==="all"||kind===e.kind)&& (e.label+" "+(e.party||"")+" "+entryLabels[e.kind]+" "+t(entryLabels[e.kind])).toLowerCase().includes(query.trim().toLowerCase()));
   function download() {
     const cell=(value:string|number)=>'"'+String(value).replace(/^[=+@\-\t\r]/,"'$&").replace(/"/g,'""')+'"';
-    const content=[["Date","Type","Description","Account","Payment","Amount (INR)"],...rows.map(e=>[e.occurred_on,entryLabels[e.kind],e.label,e.party||"",e.payment||"",e.amount])]
+    const content=[["Date","Type","Description","Account","Payment","Amount (INR)","Note"],...rows.map(e=>[e.occurred_on,entryLabels[e.kind],e.label,e.party||"",e.payment||"",e.amount,e.note||""])]
       .map(row=>row.map(cell).join(",")).join("\r\n");
     const url=URL.createObjectURL(new Blob(["\uFEFF",content],{type:"text/csv;charset=utf-8"}));
     const link=document.createElement("a");link.href=url;link.download="udyamvaani-transactions.csv";link.click();
@@ -152,11 +193,11 @@ export function AllTransactions({ data, onAdd }: {data:Dashboard;onAdd?:()=>void
     <div className="tool-row"><label className="search"><Search size={17}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder={t("Search transactions")} aria-label={t("Search transactions")}/></label>
       <select value={kind} onChange={e=>setKind(e.target.value)} aria-label={t("Filter transaction type")}><option value="all">{t("All types")}</option>
         {Object.entries(entryLabels).map(([id,label])=><option key={id} value={id}>{t(label)}</option>)}</select></div>
-    <Transactions entries={rows}/>
+    <Transactions entries={rows} onEdit={onEdit?row=>onEdit({kind:"transaction",row}):undefined}/>
   </div>;
 }
 
-export function Inventory({ data, onAdd }: {data:Dashboard;onAdd?:(kind:Kind)=>void}) {
+export function Inventory({ data, onAdd, onEdit }: {data:Dashboard;onAdd?:(kind:Kind)=>void;onEdit?:(record:EditableRecord)=>void}) {
   const { t }=usePortalTranslation();
   const [query,setQuery]=useState("");
   const [low,setLow]=useState(false);
@@ -167,16 +208,17 @@ export function Inventory({ data, onAdd }: {data:Dashboard;onAdd?:(kind:Kind)=>v
     <div className="tool-row"><label className="search"><Search size={17}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder={t("Search products")} aria-label={t("Search products")}/></label>
       <button className={low?"primary":"secondary"} aria-pressed={low} onClick={()=>setLow(!low)}>{t("Low stock")}</button></div>
     <section className="card">
-      {items.length ? <div className="table-scroll"><table><thead><tr><th>{t("Product")}</th><th>{t("On hand")}</th><th>{t("Unit price")}</th><th>{t("Reorder point")}</th><th>{t("Status")}</th></tr></thead>
-      <tbody>{items.map(p=><tr key={p.id}><td><div className="table-leading"><span className="icon-chip green"><Package size={17}/></span><b>{p.name}</b></div></td>
-        <td>{p.stock} {p.unit}</td><td>{currency(p.price,true)}</td><td>{p.reorder_point} {p.unit}</td>
-        <td><span className={"pill "+(p.low?"amber":"green")}>{p.low?t("Low stock"):t("In stock")}</span></td></tr>)}</tbody></table></div>
+      {items.length ? <div className="table-scroll"><table><thead><tr><th>{t("Product")}</th><th>{t("On hand")}</th><th>{t("Selling price per unit (₹)")}</th><th>{t("Reorder point")}</th><th>{t("Status")}</th>{onEdit&&<th>{t("Edit")}</th>}</tr></thead>
+      <tbody>{items.map(p=><tr key={p.id}><td><div className="table-leading"><span className="icon-chip green"><Package size={17}/></span><div><b>{p.name}</b>{p.note&&<small>{p.note}</small>}</div></div></td>
+        <td>{p.stock} {p.unit}</td><td>{currency(p.price,true)} / {p.unit}</td><td>{p.reorder_point} {p.unit}</td>
+        <td><span className={"pill "+(p.low?"amber":"green")}>{p.low?t("Low stock"):t("In stock")}</span></td>
+        {onEdit&&<td><button className="text-button" onClick={()=>onEdit({kind:"product",row:p})}>{t("Edit product")}</button></td>}</tr>)}</tbody></table></div>
       : <div className="empty"><Package size={30}/><p>{t("No products to show.")}</p></div>}
     </section>
   </div>;
 }
 
-export function Credit({ data, onAdd }: {data:Dashboard;onAdd?:(kind:Kind,party?:string)=>void}) {
+export function Credit({ data, onAdd, onEdit }: {data:Dashboard;onAdd?:(kind:Kind,party?:string)=>void;onEdit?:(record:EditableRecord)=>void}) {
   const { t, locale }=usePortalTranslation();
   const [side,setSide]=useState<"customer"|"supplier">("customer");
   const rows=data.balances.filter(r=>r.side===side);
@@ -189,9 +231,10 @@ export function Credit({ data, onAdd }: {data:Dashboard;onAdd?:(kind:Kind,party?
     </div>
     <div className="segmented" aria-label={t("Credit ledger type")}><button aria-pressed={side==="customer"} onClick={()=>setSide("customer")}>{t("Customers")}</button>
       <button aria-pressed={side==="supplier"} onClick={()=>setSide("supplier")}>{t("Suppliers")}</button></div>
-    <section className="card">{rows.length ? <div className="table-scroll"><table><thead><tr><th>{t("Account")}</th><th>{t("Due date")}</th><th>{t("Outstanding")}</th>{onAdd&&<th>{t("Payment")}</th>}</tr></thead>
-      <tbody>{rows.map(r=><tr key={r.id}><td><b>{r.party}</b></td><td>{r.due_on?dayLabel(r.due_on,"short",locale):"—"}</td><td>{currency(r.outstanding,true)}</td>
-        {onAdd&&<td><button className="text-button" onClick={()=>onAdd(side==="customer"?"collect":"pay_supplier",r.party)}>{t("Record payment")}</button></td>}</tr>)}</tbody></table></div>
+    <section className="card">{rows.length ? <div className="table-scroll"><table><thead><tr><th>{t("Account")}</th><th>{t("Due date")}</th><th>{t("Outstanding")}</th>{onAdd&&<th>{t("Payment")}</th>}{onEdit&&<th>{t("Edit")}</th>}</tr></thead>
+      <tbody>{rows.map(r=><tr key={r.id}><td><b>{r.party}</b>{r.note&&<p className="form-note">{r.note}</p>}</td><td>{r.due_on?dayLabel(r.due_on,"short",locale):"—"}</td><td>{currency(r.outstanding,true)}</td>
+        {onAdd&&<td><button className="text-button" onClick={()=>onAdd(side==="customer"?"collect":"pay_supplier",r.party)}>{t("Record payment")}</button></td>}
+        {onEdit&&<td><button className="text-button" onClick={()=>onEdit({kind:"credit",row:r})}>{t("Edit note")}</button></td>}</tr>)}</tbody></table></div>
       :<div className="empty"><Wallet size={30}/><p>{t("No outstanding balances.")}</p></div>}</section>
   </div>;
 }

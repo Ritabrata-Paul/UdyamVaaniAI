@@ -136,16 +136,16 @@ const entryIcons = {
   sale: ShoppingBag, purchase: Package, expense: Banknote, credit: UsersRound, collect: Wallet,
   stock: PackageCheck, pay_supplier: IndianRupee, product: PackageCheck,
 };
-export function Transactions({ entries, copy, onAll }: {entries:Entry[]; copy?:Dictionary; onAll?:()=>void}) {
+export function Transactions({ entries, copy, onAll, onEdit }: {entries:Entry[]; copy?:Dictionary; onAll?:()=>void; onEdit?:(entry:Entry)=>void}) {
   const { t, locale }=usePortalTranslation();
   return <section className="card transactions">
     {copy && <div className="panel-head"><div><h2>{copy.activity}</h2><p>{t("Sales, expenses, and credit entries")}</p></div>{onAll && <button className="secondary small" onClick={onAll}>{t("View all")}</button>}</div>}
-    {entries.length ? <div className="table-scroll"><table><thead><tr><th scope="col">{t("Transaction")}</th><th scope="col">{t("Date")}</th><th scope="col">{t("Payment")}</th><th scope="col">{t("Amount")}</th></tr></thead>
+    {entries.length ? <div className="table-scroll"><table><thead><tr><th scope="col">{t("Transaction")}</th><th scope="col">{t("Date")}</th><th scope="col">{t("Payment")}</th><th scope="col">{t("Amount")}</th>{onEdit&&<th scope="col">{t("Edit")}</th>}</tr></thead>
       <tbody>{entries.map(entry=>{
         const Icon=entryIcons[entry.kind];
-        return <tr key={entry.id}><td><div className="table-leading"><span className="icon-chip green"><Icon size={17}/></span><div><b>{entry.label}</b><small>{entry.party || t(entryLabels[entry.kind])}</small></div></div></td>
+        return <tr key={entry.id}><td><div className="table-leading"><span className="icon-chip green"><Icon size={17}/></span><div><b>{entry.label}</b><small>{entry.party || t(entryLabels[entry.kind])}</small>{entry.note&&<small>{entry.note}</small>}</div></div></td>
           <td>{dayLabel(entry.occurred_on,"short",locale)}</td><td><span className="pill neutral">{entry.payment ? paymentLabel(entry.payment,t) : "—"}</span></td>
-          <td className="amount">{entry.amount ? currency(entry.amount,true) : "—"}</td></tr>;
+          <td className="amount">{entry.amount ? currency(entry.amount,true) : "—"}</td>{onEdit&&<td><button className="text-button" onClick={()=>onEdit(entry)}>{t("Edit note")}</button></td>}</tr>;
       })}</tbody></table></div> : <div className="empty"><ReceiptText size={30}/><p>{t("No transactions to show.")}</p></div>}
   </section>;
 }

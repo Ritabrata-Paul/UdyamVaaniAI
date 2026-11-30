@@ -2,10 +2,10 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AudioLines, Check, Mic, Send, Square, Volume2 } from "lucide-react";
-import { api, ApiError, type Action, type Dashboard, type Service, type VoiceResult, type VoiceTranscript } from "../lib/data";
+import { api, ApiError, type Action, type ActionInput, type Dashboard, type Service, type VoiceResult, type VoiceTranscript } from "../lib/data";
 import { examples, languages, speechLocale, type Dictionary } from "../lib/languages";
 import { portalExamples, stockCommand, usePortalTranslation } from "../lib/portal-i18n";
-import { ActionSummary, Notice } from "./operations";
+import { ActionSummary, EntryForm, Notice } from "./operations";
 
 interface Recognition extends EventTarget {
   lang:string;
@@ -48,6 +48,8 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
   const [cloudUnavailable,setCloudUnavailable]=useState(false);
   const [error,setError]=useState("");
   const [action,setAction]=useState<Action|null>(null);
+  const [productMode,setProductMode]=useState(productEntry);
+  const [editing,setEditing]=useState<ActionInput|null>(null);
   const [draft,setDraft]=useState<Record<string,unknown>|undefined>();
   const [clarification,setClarification]=useState<string|undefined>();
   const [productChoices,setProductChoices]=useState<NonNullable<VoiceResult["product_choices"]>>([]);
@@ -184,7 +186,7 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
       const demoExample=demo && language!=="bn" && language!=="hi" ? examples.en[suggestions.indexOf(command)] : undefined;
       const result=await api<VoiceResult>(demo?"demo/voice/interpret":"voice/interpret",token,"POST",{
         text:demoExample ?? command,language:commandLanguage,auto_language:autoDetect&&!productChoice,
-        product_choice:productChoice,draft:draft ?? (productEntry?{intent:"product"}:undefined),
+        product_choice:productChoice,draft:draft ?? (productMode?{intent:"product"}:undefined),
         translated_audio:translatedAudio,pending_id:pending?.id,request_id:request.current.id,
       },data.shop.id);
       if(!active.current) return;
@@ -194,6 +196,7 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
         {speaker:"assistant",text:result.message,language:replyLanguage}]);
       setText("");setDraft(result.draft);setClarification(result.field);setAction(result.action||null);request.current=null;
       setProductChoices(result.product_choices ?? []);
+      if(result.type==="resolved" || result.type==="answer") setProductMode(false);
       if(result.action?.status==="confirmed") onSaved();
       if(fromVoice) void speak(result.message,replyLanguage,false);
     } catch(e) {if(active.current) setError((e as Error).message);}
@@ -233,7 +236,7 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
           form.set("language",autoDetect?"auto":pinnedLanguage);
           if(clarification==="payment")form.set("context","payment");
           else {
-            if(productEntry || draft?.intent==="product")form.set("context","product");
+            if(productMode || draft?.intent==="product")form.set("context","product");
             const items=data.products.slice(0,12);
             const terms=new Set([
               ...productChoices.map(item=>item.name),
@@ -289,13 +292,23 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
     catch{speech.current=null;setError("The microphone is unavailable. You can type your command.");}
   }
 
-  async function resolve(choice:"confirm"|"cancel") {
+  function newCommand(){
+    setDraft(undefined);setClarification(undefined);setProductChoices([]);setProductMode(false);
+    setAction(null);setError("");setText("");request.current=null;
+    inputRef.current?.focus();
+  }
+
+  async function resolve(choice:"confirm"|"cancel", edit=false) {
     if(!pending || busy) return;
     setError("");setBusy(true);
     try {
       const result=await api<Action>("agent/actions/"+pending.id+"/"+choice,token,"POST",undefined,data.shop.id);
       if(!active.current) return;
       setAction(result);
+      setProductMode(false);
+      if(edit && result.status==="cancelled" && pending.input) {
+        newCommand();setEditing(pending.input);
+      }
       if(result.status==="confirmed") onSaved();
     }catch(e){if(active.current)setError((e as Error).message);}
     finally{if(active.current)setBusy(false);}
@@ -305,7 +318,7 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
   const languageLabel=languages.find(([id])=>id===(detectedLanguage ?? pinnedLanguage))?.[2];
   const inputLabel=cloud && autoDetect && !detectedLanguage ? t("Auto-detect") : languageLabel;
   const product=data.products[0]?.name;
-  const samples=productEntry?[t("Add product Basmati rice, opening stock 25 kg, cost ₹45, selling price ₹60.")]
+  const samples=productMode?[t("Add product Basmati rice, opening stock 25 kg, cost ₹45, selling price ₹60.")]
     :demo?suggestions.slice(1):[...(product?[stockCommand(language,product)]:[]),suggestions[2]];
   return <div className="voice-panel">
     <div className="voice-context"><span className="icon-chip green"><AudioLines size={20}/></span>
@@ -314,7 +327,7 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
       {!demo&&<VoiceLanguagePicker value={voiceLanguage} disabled={listening||busy} onChange={next=>{setDetectedLanguage(null);onVoiceLanguage(next);}}/>}
     </div>
     <div className="conversation" ref={feed} aria-live="polite">
-      {!turns.length && <div className="welcome-turn"><p>{productEntry?t("Say the product name, opening stock, buying cost, and selling price."):t("What would you like to do?")}</p>
+      {!turns.length && <div className="welcome-turn"><p>{productMode?t("Say the product name, opening stock, buying cost, and selling price."):t("What would you like to do?")}</p>
         <div className="voice-samples">{samples.map(sample=><button key={sample} onClick={()=>{setText(sample);inputRef.current?.focus();}}>{sample}</button>)}</div></div>}
       {turns.map((turn,i)=><div key={i} className={"bubble "+turn.speaker}><p dir="auto">{turn.text}</p>
         {turn.speaker==="assistant" && <button className="icon-button audio-button" disabled={audioBusy} onClick={()=>void speak(turn.text,turn.language)} aria-label={t("Read response aloud")}><Volume2 size={15}/></button>}</div>)}
@@ -327,17 +340,21 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
         onClick={()=>void send(item.name,false,false,detectedLanguage ?? pinnedLanguage,item.id)}>{item.name}</button>)}
       {onInventory&&<button type="button" onClick={onInventory}>{t("Open inventory")}</button>}
     </div>}
-    {pending && <><ActionSummary action={pending}/><div className="dialog-actions"><button className="secondary" onClick={()=>resolve("cancel")} disabled={busy}>{copy.cancel}</button>
+    {pending && <><ActionSummary action={pending}/><div className="dialog-actions">{pending.input&&<button className="secondary" onClick={()=>resolve("cancel",true)} disabled={busy}>{t("Edit details")}</button>}<button className="secondary" onClick={()=>resolve("cancel")} disabled={busy}>{copy.cancel}</button>
       <button className="primary" disabled={busy} onClick={()=>resolve("confirm")}>{copy.confirm}</button></div></>}
     {action?.status==="confirmed" && <div className="success-inline"><Check size={17}/> {t("Saved to your shop records.")}</div>}
     {action?.status==="cancelled" && <p className="form-note">{t("Action cancelled.")}</p>}
+    {editing&&token?<EntryForm data={data} token={token} starting={editing.kind} initialAction={editing}
+      onSaved={()=>{setTurns(current=>[...current,{speaker:"assistant",text:t("Saved to your shop records."),language}]);onSaved();}}
+      onClose={()=>setEditing(null)}/>:
     <form className="voice-input" onSubmit={submit}>
       <button type="button" className={listening?"record-button listening":"record-button"} disabled={busy||!ready}
         onClick={()=>listening?stop():void start()} aria-label={listening?copy.stop:copy.speak}>{listening?<Square size={18}/>:<Mic size={20}/>}</button>
       <input ref={inputRef} dir="auto" value={text} onChange={e=>setText(e.target.value)} maxLength={1000} aria-label={t("Business command")}
         placeholder={listening?copy.listen:busy?copy.processing:copy.input}/>
       <button className="icon-button send-button" type="submit" aria-label={t("Send command")} disabled={!text.trim()||busy||listening}><Send size={18}/></button>
-    </form>
+    </form>}
+    {!pending&&!editing&&turns.length>0&&<div><button type="button" className="text-button" disabled={busy||listening} onClick={newCommand}>{t("New command")}</button></div>}
     <details className="voice-dictation">
       <summary>{t("Dictate with Wispr Flow")}</summary>
       <p>{t("With Wispr Flow installed, focus the command field and use Flow’s shortcut, keyboard, or bubble. Review the text before sending.")}</p>

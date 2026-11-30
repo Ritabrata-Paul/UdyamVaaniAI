@@ -119,6 +119,14 @@ class Rename(BaseModel):
     name: str = Field(min_length=1,max_length=80)
 
 
+class RecordEdit(BaseModel):
+    note: str = Field("", max_length=500)
+    name: str | None = Field(None, min_length=1, max_length=100)
+    cost: Decimal | None = Field(None, ge=0, le=100000000, decimal_places=4)
+    price: Decimal | None = Field(None, ge=0, le=100000000, decimal_places=2)
+    threshold: Decimal | None = Field(None, ge=0, le=100000000, decimal_places=3)
+
+
 class Action(BaseModel):
     model_config = ConfigDict(extra="forbid",str_strip_whitespace=True)
     kind: voice.Kind
@@ -224,7 +232,13 @@ async def prepare(body: Proposal, request: Request, token: Token):
     if body.action.kind == "product":
         details = body.action.model_dump(include={"unit_cost", "threshold", "lead_days", "aliases"}, exclude_none=True)
         result["summary"].update(details)
-    return result
+    return {**result, "input": body.action}
+
+
+@app.patch(API + "/business/records/{kind}/{record_id}")
+async def edit_record(kind: Literal["product", "transaction", "credit"], record_id: UUID, body: RecordEdit, request: Request, token: Token):
+    return await rpc(request, token, "edit_record", p_kind=kind, p_id=str(record_id), p_shop=selected_shop(request),
+                     **{f"p_{key}": value for key, value in body.model_dump(mode="json").items()})
 
 
 @app.post(API + "/agent/actions/{action_id}/{choice}")
@@ -455,6 +469,11 @@ async def interpret_command(body: Utterance, request: Request, data: dict, token
         intent = voice.merge_intent(intent,candidate)
     if intent.product_id and not any(p["id"] == intent.product_id for p in data["products"]):
         intent.product_id = None
+    if intent.intent in ("sale", "purchase") and intent.product_id and intent.unit_price is None:
+        product = next(p for p in products if p["id"] == intent.product_id)
+        saved_price = Decimal(str(product["price" if intent.intent == "sale" else "cost"])).quantize(Decimal("0.01"))
+        if saved_price > 0:
+            intent.unit_price = saved_price
     if not token and intent.intent in ("product","sale","purchase","stock","expense","credit","collect","pay_supplier"):
         return await reply("answer", "The demo is read-only. Open your shop to record a transaction.")
     field = voice.missing(intent)
@@ -477,6 +496,16 @@ async def interpret_command(body: Utterance, request: Request, data: dict, token
         message = (f"Today's estimated profit is {value}.",f"আজকের আনুমানিক লাভ {value}।",f"आज का अनुमानित मुनाफा {value} है।")
     elif intent.intent == "sales_today":
         message = todays_sales(business)
+    elif intent.intent == "purchase_history":
+        rows = [entry for entry in business["entries"] if entry["kind"] == "purchase"][:5]
+        items = ", ".join(f"{entry['label']} ({rupees(Decimal(str(entry['amount'])))})" for entry in rows)
+        message = ((f"Recent purchases include {items}.", f"সাম্প্রতিক কেনাকাটা {items}।", f"हाल की खरीदारी में {items} हैं।")
+                   if items else ("No purchases are recorded yet.", "এখনও কোনো কেনাকাটা লেখা হয়নি।", "अभी कोई खरीद दर्ज नहीं है।"))
+    elif intent.intent == "credit_summary":
+        receivable, payable = (rupees(business["metrics"][key]) for key in ("credit", "supplier"))
+        message = (f"Customers owe you {receivable}. You owe suppliers {payable}.",
+                   f"গ্রাহকদের কাছে পাবেন {receivable}। সরবরাহকারীদের দিতে হবে {payable}।",
+                   f"ग्राहकों से {receivable} लेने हैं। सप्लायरों को {payable} देने हैं।")
     elif intent.intent == "summary":
         sales = rupees(business["metrics"]["sales"])
         cash = rupees(business["metrics"]["cash"])

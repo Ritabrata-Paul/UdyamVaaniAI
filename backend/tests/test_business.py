@@ -71,6 +71,7 @@ def test_payment_follow_up_keeps_the_original_sale():
 
 def test_bengali_product_prices_distinguish_rupees_from_stock_units():
     draft = Interpretation(intent="product", label="চিনি")
+    assert parse("অ্যাড করো মসুর ডাল", []).label == "মসুর ডাল"
     draft = parse("পঁচিশ কেজি", [], draft)
     assert draft.quantity == 25 and draft.unit == "kg"
     bad_price = "একক প্রাইস হলো পঁচিশ কেজি।"
@@ -183,6 +184,18 @@ def test_supabase_confirmation_is_atomic_idempotent_and_isolated():
             assert next(p["stock"] for p in after["products"] if p["id"]==rice["id"]) == 25
             assert sum(e["action_id"]==action_id for e in after["entries"]) == 1
 
+            entry_id = next(e["id"] for e in after["entries"] if e["action_id"] == action_id)
+            db.execute("select public.uv_edit_record('product', %s, 'Fresh delivery', p_price=>55)", (rice["id"],))
+            db.execute("select public.uv_edit_record('transaction', %s, 'Counter sale')", (entry_id,))
+            after = dashboard()
+            assert next(p for p in after["products"] if p["id"] == rice["id"])["price"] == 55
+            assert next(e for e in after["entries"] if e["id"] == entry_id)["note"] == "Counter sale"
+            assert after["cash"] == before["cash"] + 500
+            login(outsider)
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), db.transaction():
+                db.execute("select public.uv_edit_record('transaction', %s, 'Other shop')", (entry_id,))
+            login(owner)
+
             with pytest.raises(psycopg.errors.InvalidParameterValue), db.transaction():
                 resolve(stale["id"])
             assert dashboard() == after
@@ -190,6 +203,9 @@ def test_supabase_confirmation_is_atomic_idempotent_and_isolated():
             credit = propose(uuid4(),dict(kind="credit",party="New Customer",amount=300))
             resolve(credit["id"])
             assert dashboard()["cash"] == after["cash"]
+            balance_id = next(b["id"] for b in dashboard()["balances"] if b["party"]=="New Customer")
+            db.execute("select public.uv_edit_record('credit', %s, 'Pay on Monday')", (balance_id,))
+            assert next(b for b in dashboard()["balances"] if b["id"]==balance_id)["note"] == "Pay on Monday"
             payment = propose(uuid4(),dict(kind="collect",party="new customer",amount=150,payment="upi"))
             resolve(payment["id"])
             assert dashboard()["cash"] == after["cash"] + 150

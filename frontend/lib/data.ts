@@ -99,15 +99,16 @@ export type ActionInput = {
 };
 export type Action = {
   id: string; status: "pending" | "confirmed" | "cancelled";
+  input?: ActionInput;
   summary: { kind: Kind; label: string; party?: string; quantity?: number; unit?: string; amount: number;
     payment?: string; cash_delta: number; stock_after?: number; entry_id?: string; unit_price?: number;
     unit_cost?:number; threshold?:number; lead_days?:number; aliases?:string[] };
 };
 export type Product = {id:string; name:string; unit:string; stock:number; cost:number; price:number; threshold:number;
-  aliases:string[]; coverage:number|null; reorder_point:number; reorder_quantity:number; low:boolean};
+  note?:string; aliases:string[]; coverage:number|null; reorder_point:number; reorder_quantity:number; low:boolean};
 export type Entry = {id:string; kind:Kind; label:string; amount:number; payment?:string; occurred_on:string;
-  product_id?:string; party?:string; quantity?:number; unit_price?:number};
-export type Balance = {id:string; side:"customer"|"supplier"; party:string; due_on:string|null; outstanding:number};
+  product_id?:string; party?:string; quantity?:number; unit_price?:number; note?:string};
+export type Balance = {id:string; side:"customer"|"supplier"; party:string; due_on:string|null; outstanding:number; note?:string};
 export type Forecast = {points:{day:string; balance:number; scenario:number}[]; days:number; history_days:number;
   cash_sales_per_day:number; expenses_per_day:number; minimum:number; scenario_minimum:number;
   closing:number; scenario_closing:number; extra:number};

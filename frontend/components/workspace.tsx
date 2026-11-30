@@ -13,11 +13,11 @@ import { hasAuthLinkError } from "../lib/auth-link";
 import { languages, speechLocale } from "../lib/languages";
 import { PortalLanguage, portalAlert, portalCopy, portalExamples, portalTranslator, stockCommand, usePortalTranslation } from "../lib/portal-i18n";
 import { Health, Hero, Metrics, SalesChart, Transactions } from "./dashboard";
-import { AllTransactions, Credit, EntryForm, Insights, Inventory, Notice } from "./operations";
+import { AllTransactions, Credit, EntryForm, Insights, Inventory, Notice, RecordEditor, type EditableRecord } from "./operations";
 import VoicePanel, { VoiceLanguagePicker } from "./voice-panel";
 
 type View = "overview"|"sales"|"stock"|"money"|"insights"|"settings";
-type Layer = "auth"|"welcome"|"entry"|"voice"|"alerts"|"help";
+type Layer = "auth"|"welcome"|"entry"|"voice"|"alerts"|"help"|"record";
 type AuthMode = "in"|"up"|"forgot"|"reset"|"resend";
 
 const groups = [
@@ -170,6 +170,7 @@ export default function Workspace({ demo = false }: {demo?:boolean}) {
   const [voiceLanguage,setVoiceLanguage]=useState("auto");
   const [entry,setEntry]=useState<{kind:Kind;party?:string}>({kind:"sale"});
   const [voice,setVoice]=useState({initial:"",autoStart:false,productEntry:false});
+  const [record,setRecord]=useState<EditableRecord|null>(null);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const [reload,setReload]=useState(0);
@@ -267,6 +268,7 @@ export default function Workspace({ demo = false }: {demo?:boolean}) {
   function openSetup(){setLayer("welcome");}
   function openVoice(initial="",autoStart=false,productEntry=false){setVoice({initial,autoStart,productEntry});setLayer("voice");}
   function openEntry(kind:Kind,party?:string){setEntry({kind,party});setLayer("entry");}
+  function editRecord(next:EditableRecord){setRecord(next);setLayer("record");}
   function add(kind:Kind="sale",party?:string){
     if(!token){openAuth();return;}
     if(!live){openSetup();return;}
@@ -291,7 +293,7 @@ export default function Workspace({ demo = false }: {demo?:boolean}) {
   const brandIcon=<span className="brand-icon"><AudioLines size={24} strokeWidth={2.25}/></span>;
   const brandName=<b><bdi>UdyamVaani<span className="brand-ai"> AI</span></bdi></b>;
   const titles:Record<Layer,string>={auth:t(authTitles[authMode]),welcome:t("Set up your shop"),entry:copy.newEntry,
-    voice:voice.productEntry?t("Add product"):copy.voice,alerts:t("Business alerts"),help:t("About UdyamVaani")};
+    voice:voice.productEntry?t("Add product"):copy.voice,alerts:t("Business alerts"),help:t("About UdyamVaani"),record:t(record?.kind==="product"?"Edit product":"Edit note")};
   return <PortalLanguage.Provider value={language}><div className={showNavigation?"app-shell":"app-shell guest-shell"} lang={locale} dir={direction}>
     <a className="skip" href="#main">{t("Skip to content")}</a>
     {showNavigation&&<aside className={"sidebar "+(menu?"is-open":"")}>
@@ -363,11 +365,11 @@ export default function Workspace({ demo = false }: {demo?:boolean}) {
               onForecast={()=>openVoice(example[2])}/>
             <Metrics data={data} copy={copy}/>
             <div className="dashboard-grid"><SalesChart data={data} copy={copy}/><Health data={data} copy={copy} onDetails={()=>show("insights")}/></div>
-            <Transactions entries={data.entries.slice(0,5)} copy={copy} onAll={()=>show("sales")}/>
+            <Transactions entries={data.entries.slice(0,5)} copy={copy} onAll={()=>show("sales")} onEdit={token?row=>editRecord({kind:"transaction",row}):undefined}/>
           </div>}
-          {view==="sales"&&<AllTransactions data={data} onAdd={demo?undefined:()=>add()}/>}
-          {view==="stock"&&<Inventory data={data} onAdd={demo?undefined:add}/>}
-          {view==="money"&&<Credit data={data} onAdd={demo?undefined:add}/>}
+          {view==="sales"&&<AllTransactions data={data} onAdd={demo?undefined:()=>add()} onEdit={token?editRecord:undefined}/>}
+          {view==="stock"&&<Inventory data={data} onAdd={demo?undefined:add} onEdit={token?editRecord:undefined}/>}
+          {view==="money"&&<Credit data={data} onAdd={demo?undefined:add} onEdit={token?editRecord:undefined}/>}
           {view==="insights"&&<Insights key={data.shop.id} data={data} token={token} demo={demo}/>}
         </> : needsShop ? setupPrompt
           : !error&&<div className="loading" role="status"><span/><p>{session ? t("Opening your shop…") : t("Loading workspace…")}</p></div>}
@@ -379,6 +381,7 @@ export default function Workspace({ demo = false }: {demo?:boolean}) {
       {layer==="auth"&&<Auth mode={authMode} setMode={setAuthMode} onAuthed={onAuth} linkError={authLinkError}/>}
       {layer==="welcome"&&token&&<Onboarding token={token} onCreated={result=>{setLive(result);setLayer(null);setNeedsShop(false);setError("");setNotice("Your shop is ready.");}}/>}
       {layer==="entry"&&data&&token&&<EntryForm data={data} token={token} starting={entry.kind} initialParty={entry.party} onSaved={saved} onClose={()=>setLayer(null)}/>}
+      {layer==="record"&&record&&data&&token&&<RecordEditor record={record} token={token} shop={data.shop.id} onSaved={()=>{saved();setLayer(null);}}/>}
       {layer==="voice"&&data&&<VoicePanel data={data} token={token} demo={demo} language={language} voiceLanguage={voiceLanguage}
         onVoiceLanguage={chooseVoiceLanguage} copy={copy} service={service} onSaved={saved}
         onInventory={token?()=>{setLayer(null);show("stock");}:undefined}
