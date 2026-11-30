@@ -167,6 +167,28 @@ try {
     await command.fill("হ্যাঁ");
     await voice.getByRole("button",{name:"নির্দেশ পাঠান"}).click();
     await expect(voice.getByText("সংরক্ষণ হয়েছে। Rice মজুতে এখন 25 kg আছে।")).toBeVisible({timeout:12000});
+    await command.fill("आज दुकान में क्या बिका?");
+    await command.press("Enter");
+    await expect(voice.getByText(/आज की कुल बिक्री.*500.*Rice/)).toBeVisible({timeout:12000});
+    for(const question of ["Ajk ki ki bikri hoyeche dokane", "আজকে দোকানে কি বিক্রি হচ্ছে বলবে?"]){
+      await command.fill(question);
+      await command.press("Enter");
+      await expect(command).toHaveValue("");
+    }
+    await expect(voice.getByText(/আজকের মোট বিক্রি.*500.*Rice/)).toHaveCount(2);
+    await page.evaluate(()=>{
+      speechSynthesis.getVoices=()=>[];
+      HTMLMediaElement.prototype.play=()=>Promise.reject(new DOMException("Autoplay blocked","NotAllowedError"));
+    });
+    let bengaliAudioRequested=false;
+    await page.route("**/api/udyam/voice/respond",async route=>{
+      bengaliAudioRequested=route.request().postDataJSON().language==="bn";
+      await route.fulfill({status:200,contentType:"audio/mpeg",body:Buffer.from("test audio")});
+    });
+    await voice.locator(".audio-button").last().click();
+    await expect(voice.locator("audio[controls]")).toBeVisible({timeout:12000});
+    expect(bengaliAudioRequested).toBe(true);
+    await page.unroute("**/api/udyam/voice/respond");
     await voice.getByRole("button",{name:"ডায়ালগ বন্ধ করুন"}).click();
     await page.getByRole("button",{name:"মজুত",exact:true}).click();
     await expect(page.getByRole("row").filter({hasText:"Rice"}).getByRole("cell",{name:"25 kg",exact:true})).toBeVisible({timeout:12000});

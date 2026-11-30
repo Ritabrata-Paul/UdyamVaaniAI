@@ -63,6 +63,50 @@ def test_cloud_speech_wiring_covers_supported_language_selection(monkeypatch):
     asyncio.run(exercise())
 
 
+def test_hindi_and_bengali_audio_fall_back_when_sarvam_has_no_credit(monkeypatch):
+    monkeypatch.setattr(main, "SUPABASE_URL", "https://auth.example.com")
+    monkeypatch.setattr(main, "SUPABASE_KEY", "test-publishable")
+    monkeypatch.setattr(main, "SARVAM", "test-sarvam")
+    monkeypatch.setattr(main, "BHASHINI", "")
+    monkeypatch.setattr(main, "OPENAI", "test-openai")
+    failures = []
+    replies = []
+
+    def provider(request):
+        if request.url.path == "/auth/v1/user":
+            return httpx.Response(200, json={"id": "test-user"})
+        if request.url.path == "/text-to-speech":
+            failures.append(json.loads(request.content)["language_code"])
+            return httpx.Response(402)
+        assert request.url.path == "/v1/audio/speech"
+        assert request.headers["Authorization"] == "Bearer test-openai"
+        payload = json.loads(request.content)
+        replies.append(payload)
+        assert payload["model"] == "gpt-4o-mini-tts" and payload["response_format"] == "mp3"
+        return httpx.Response(200, content=b"test mp3", headers={"Content-Type": "audio/mpeg"})
+
+    async def exercise():
+        async with (
+            httpx.AsyncClient(transport=httpx.MockTransport(provider)) as mocked,
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as app,
+        ):
+            monkeypatch.setattr(main.app.state, "http", mocked, raising=False)
+            auth = {"Authorization": "Bearer test-user"}
+            texts = {"hi": "आज की बिक्री", "bn": "আজকের বিক্রি"}
+            for code, text in texts.items():
+                audio = await app.post("/api/v1/voice/respond", headers=auth, json={"text": text, "language": code})
+                assert audio.status_code == 200
+                assert audio.headers["Content-Type"] == "audio/mpeg" and audio.content == b"test mp3"
+            assert failures == ["hi-IN", "bn-IN"]
+            assert [reply["input"] for reply in replies] == list(texts.values())
+            assert "Hindi" in replies[0]["instructions"] and "Bengali" in replies[1]["instructions"]
+            monkeypatch.setattr(main, "SARVAM", "")
+            health = (await app.get("/api/v1/health")).json()
+            assert set(health["cloud_tts_languages"]) == {"en", "hi", "bn"}
+
+    asyncio.run(exercise())
+
+
 def test_auto_transcription_detects_each_recording_and_falls_back_to_openai(monkeypatch):
     monkeypatch.setattr(main, "SARVAM", "test-sarvam")
     monkeypatch.setattr(main, "OPENAI", "test-openai")

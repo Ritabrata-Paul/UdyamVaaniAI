@@ -122,7 +122,7 @@ export type Dashboard = {
 };
 export type Service = {cloud_asr:boolean; cloud_translation:boolean; cloud_tts_languages:string[]};
 export type VoiceResult = {type:"answer"|"clarify"|"proposal"|"resolved"; message:string; draft?:Record<string,unknown>;
-  field?:string; action?:Action};
+  language?:string; field?:string; action?:Action};
 export type VoiceTranscript = {text:string; translated:boolean; detected_language?:string|null};
 
 export const entryLabels: Record<Kind,string> = {

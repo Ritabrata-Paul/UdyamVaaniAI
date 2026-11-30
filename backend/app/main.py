@@ -150,6 +150,7 @@ class WhatIf(BaseModel):
 class Utterance(BaseModel):
     text: str = Field(min_length=1,max_length=1000)
     language: str = "en"
+    auto_language: bool = False
     translated_audio: bool = False
     draft: voice.Interpretation | None = None
     pending_id: UUID | None = None
@@ -166,8 +167,11 @@ API = "/api/v1"
 
 @app.get(API + "/health")
 async def health():
+    tts = (voice.SARVAM_TTS if SARVAM else set()) | (set(BHASHINI_TTS) if BHASHINI else set())
+    if OPENAI:
+        tts.update(voice.OPENAI_TTS)
     return {"status": "ok", "cloud_asr": bool(SARVAM or OPENAI), "cloud_translation": bool(SARVAM),
-            "cloud_tts_languages": sorted((voice.SARVAM_TTS if SARVAM else set()) | (set(BHASHINI_TTS) if BHASHINI else set())),
+            "cloud_tts_languages": sorted(tts),
             "intent_fallback_provider": "openai" if OPENAI else None}
 
 
@@ -288,6 +292,20 @@ def rupees(value):
     return f"₹{value:,.2f}".removesuffix(".00")
 
 
+def todays_sales(business):
+    sales = rupees(business["metrics"]["sales"])
+    items = list(dict.fromkeys(entry["label"] for entry in business["entries"]
+                               if entry["kind"] == "sale" and entry["occurred_on"] == business["today"]))
+    if not items and not business["metrics"]["sales"]:
+        return ("No sales have been recorded today.", "আজ কোনো বিক্রি রেকর্ড করা হয়নি।", "आज कोई बिक्री दर्ज नहीं हुई है।")
+    recent = ", ".join(items[:5])
+    return (
+        f"Today's sales total {sales}." + (f" Recent items sold: {recent}." if recent else ""),
+        f"আজকের মোট বিক্রি {sales}।" + (f" সম্প্রতি বিক্রি হয়েছে {recent}।" if recent else ""),
+        f"आज की कुल बिक्री {sales} है।" + (f" हाल में बिके सामान: {recent}।" if recent else ""),
+    )
+
+
 def describe_action(summary, complete=False):
     label = summary["label"]
     amount = rupees(summary["amount"])
@@ -346,6 +364,12 @@ async def interpret_command(body: Utterance, request: Request, data: dict, token
     code = lang(body.language)
     request.state.verified_shop = bool(token)
     text = body.text.strip()
+    if body.auto_language and not body.translated_audio:
+        code = voice.command_language(text, code)
+
+    async def reply(kind, message, **details):
+        return {"type": kind, "language": code, "message": await localize(request, code, message), **details}
+
     if body.pending_id:
         if not token:
             raise HTTPException(403,"The demo is read-only.")
@@ -356,13 +380,13 @@ async def interpret_command(body: Utterance, request: Request, data: dict, token
             except (httpx.HTTPError, ValueError, KeyError):
                 pass
         if choice is None:
-            return {"type":"clarify","message":await localize(request,code,("Say confirm or cancel, or use the buttons.","নিশ্চিত করুন বা বাতিল বলুন।","पुष्टि करें या रद्द कहें।"))}
+            return await reply("clarify", ("Say confirm or cancel, or use the buttons.","নিশ্চিত করুন বা বাতিল বলুন।","पुष्टि करें या रद्द कहें।"))
         action = await resolve(body.pending_id,"confirm" if choice else "cancel",request,token)
         message = describe_action(action["summary"],complete=True) if action["status"]=="confirmed" else CANCELLED
-        return {"type":"resolved","action":action,"message":await localize(request,code,message)}
+        return await reply("resolved", message, action=action)
 
     if body.draft and body.draft.intent == "product" and voice.decision(text) is False:
-        return {"type":"answer","message":await localize(request,code,CANCELLED)}
+        return await reply("answer", CANCELLED)
     intent = voice.parse(text,data["products"],body.draft)
     client = request.app.state.http
     if token and code != "en" and not body.translated_audio and SARVAM and (
@@ -387,19 +411,18 @@ async def interpret_command(body: Utterance, request: Request, data: dict, token
     if intent.product_id and not any(p["id"] == intent.product_id for p in data["products"]):
         intent.product_id = None
     if not token and intent.intent in ("product","sale","purchase","stock","expense","credit","collect","pay_supplier"):
-        return {"type":"answer","message":await localize(request,code,"The demo is read-only. Open your shop to record a transaction.")}
+        return await reply("answer", "The demo is read-only. Open your shop to record a transaction.")
     field = voice.missing(intent)
     if field:
         questions = PRODUCT_QUESTIONS if intent.intent == "product" else QUESTIONS
-        return {"type":"clarify","field":field,"draft":intent,"message":await localize(request,code,questions[field])}
+        return await reply("clarify", questions[field], field=field, draft=intent)
     if intent.intent == "unknown":
-        return {"type":"answer","message":await localize(request,code,UNKNOWN)}
+        return await reply("answer", UNKNOWN)
     business = model(data)
     if intent.intent == "inventory":
         product = next((p for p in business["products"] if p["id"] == intent.product_id),None)
         if not product:
-            return {"type":"clarify","field":"product_id","draft":intent,
-                    "message":await localize(request,code,QUESTIONS["product_id"])}
+            return await reply("clarify", QUESTIONS["product_id"], field="product_id", draft=intent)
         amount = f"{product['stock']:g} {product['unit']}"
         message = (f"You have {amount} of {product['name']} in stock.",
                    f"মজুতে {product['name']} আছে {amount}।",
@@ -407,6 +430,8 @@ async def interpret_command(body: Utterance, request: Request, data: dict, token
     elif intent.intent == "profit":
         value = rupees(business["metrics"]["profit"])
         message = (f"Today's estimated profit is {value}.",f"আজকের আনুমানিক লাভ {value}।",f"आज का अनुमानित मुनाफा {value} है।")
+    elif intent.intent == "sales_today":
+        message = todays_sales(business)
     elif intent.intent == "summary":
         sales = rupees(business["metrics"]["sales"])
         cash = rupees(business["metrics"]["cash"])
@@ -444,8 +469,8 @@ async def interpret_command(body: Utterance, request: Request, data: dict, token
             raise HTTPException(422,"Check the quantity, price, and payment details.") from None
         result = await prepare(Proposal(request_id=body.request_id,action=action),request,token)
         message = describe_action(result["summary"],complete=result["status"]=="confirmed")
-        return {"type":"proposal","action":result,"message":await localize(request,code,message)}
-    return {"type":"answer","message":await localize(request,code,message)}
+        return await reply("proposal", message, action=result)
+    return await reply("answer", message)
 
 
 @app.post(API + "/voice/transcribe")
@@ -500,23 +525,39 @@ async def speak(body: Speech, request: Request, token: Token):
     code = lang(body.language)
     await identity(request,token)
     client = request.app.state.http
-    try:
-        if SARVAM and code in voice.SARVAM_TTS:
+    sarvam = SARVAM and code in voice.SARVAM_TTS
+    bhashini = BHASHINI and code in BHASHINI_TTS
+    openai = OPENAI and code in voice.OPENAI_TTS
+    if sarvam:
+        try:
             r = await client.post(f"{voice.SARVAM_URL}/text-to-speech",headers={"api-subscription-key":SARVAM},
                                   json={"text":body.text,"language_code":f"{code}-IN","model":"bulbul:v3","speaker":"shubh"})
             r.raise_for_status()
-            value = r.json()["audios"][0]
-        elif BHASHINI and code in BHASHINI_TTS:
+            audio = base64.b64decode(r.json()["audios"][0], validate=True)
+            if audio:
+                return Response(audio, media_type="audio/wav")
+        except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError):
+            pass
+    if bhashini:
+        try:
             source_language = "or" if code == "od" else code
             r = await client.post("https://dhruva-api.bhashini.gov.in/services/inference/pipeline",headers={"Authorization":BHASHINI},json={
                 "pipelineTasks":[{"taskType":"tts","config":{"language":{"sourceLanguage":source_language},"serviceId":BHASHINI_TTS[code],"gender":"female"}}],
                 "inputData":{"input":[{"source":body.text}],"audio":[]},
             })
             r.raise_for_status()
-            value = r.json()["pipelineResponse"][0]["audio"][0]["audioContent"]
-        else:
-            raise HTTPException(503,"Cloud audio is unavailable for this language.")
-        return Response(base64.b64decode(value),media_type="audio/wav")
-    except (httpx.HTTPError, ValueError, KeyError, IndexError):
-        raise HTTPException(502,"The voice provider could not generate audio.") from None
+            audio = base64.b64decode(r.json()["pipelineResponse"][0]["audio"][0]["audioContent"], validate=True)
+            if audio:
+                return Response(audio, media_type="audio/wav")
+        except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError):
+            pass
+    if openai:
+        try:
+            audio = await voice.openai_speech(client, OPENAI, body.text, code)
+            return Response(audio, media_type="audio/mpeg")
+        except (httpx.HTTPError, ValueError):
+            pass
+    if sarvam or bhashini or openai:
+        raise HTTPException(502, "The voice provider could not generate audio.")
+    raise HTTPException(503, "Cloud audio is unavailable for this language.")
 

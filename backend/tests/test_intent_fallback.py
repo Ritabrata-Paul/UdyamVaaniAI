@@ -63,3 +63,42 @@ def test_openai_is_used_for_unknown_intent_and_can_fail_safely(monkeypatch):
             assert len(calls) == 2
 
     asyncio.run(exercise())
+
+
+def test_romanized_and_native_sales_questions_override_an_unfinished_sale(monkeypatch):
+    async def snapshot(_request, _token):
+        return sample()
+
+    monkeypatch.setattr(main, "snapshot", snapshot)
+    monkeypatch.setattr(main, "OPENAI", "")
+    monkeypatch.setattr(main, "SARVAM", "")
+
+    async def exercise():
+        async with (
+            main.app.router.lifespan_context(main.app),
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as app,
+        ):
+            auth = {"Authorization": "Bearer test-user"}
+            for text, language, prefix in (
+                ("Ajk ki ki bikri hoyeche dokane", "bn", "আজকের মোট বিক্রি"),
+                ("আজকে দোকানে কি বিক্রি হচ্ছে বলবে?", "bn", "আজকের মোট বিক্রি"),
+                ("आज दुकान में क्या बिका?", "hi", "आज की कुल बिक्री"),
+                ("What sold in the shop today?", "en", "Today's sales total"),
+            ):
+                result = await app.post("/api/v1/voice/interpret", headers=auth, json={
+                    "text": text, "language": "hi", "auto_language": True,
+                    "draft": {"intent": "sale", "product_id": "rice"},
+                })
+                assert result.status_code == 200
+                answer = result.json()
+                assert answer["type"] == "answer" and answer["language"] == language
+                assert answer["message"].startswith(prefix)
+                assert "₹1,950" in answer["message"] and "Rice" in answer["message"]
+                assert "Transport" not in answer["message"] and "draft" not in answer
+
+            answer = await app.post("/api/v1/voice/interpret", headers=auth, json={
+                "text": "আজ দশ কেজি চাল বিক্রি করেছি, প্রতি কেজি পঞ্চাশ টাকা।", "language": "hi", "auto_language": True,
+            })
+            assert answer.json()["field"] == "payment" and answer.json()["language"] == "bn"
+
+    asyncio.run(exercise())

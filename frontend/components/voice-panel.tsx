@@ -43,6 +43,8 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
   const [listening,setListening]=useState(false);
   const [busy,setBusy]=useState(false);
   const [audioBusy,setAudioBusy]=useState(false);
+  const [manualPlayback,setManualPlayback]=useState(false);
+  const [audioError,setAudioError]=useState("");
   const [cloudUnavailable,setCloudUnavailable]=useState(false);
   const [error,setError]=useState("");
   const [action,setAction]=useState<Action|null>(null);
@@ -52,6 +54,8 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
   const inputRef=useRef<HTMLInputElement>(null);
   const feed=useRef<HTMLDivElement>(null);
   const audio=useRef<HTMLAudioElement|null>(null);
+  const audioUrl=useRef<string|null>(null);
+  const audioRequest=useRef<AbortController|null>(null);
   const speech=useRef<Recognition|null>(null);
   const stream=useRef<MediaStream|null>(null);
   const recorder=useRef<MediaRecorder|null>(null);
@@ -75,6 +79,16 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
     stream.current=null;
   }
 
+  function stopAudio(){
+    audioRequest.current?.abort();
+    audioRequest.current=null;
+    window.speechSynthesis?.cancel();
+    audio.current?.pause();
+    audio.current?.removeAttribute("src");
+    if(audioUrl.current) URL.revokeObjectURL(audioUrl.current);
+    audioUrl.current=null;
+  }
+
   useEffect(()=>{
     active.current=true;
     return ()=>{
@@ -85,8 +99,7 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
         recorder.current.stop();
       }
       stopResources();
-      window.speechSynthesis?.cancel();
-      audio.current?.pause();
+      stopAudio();
     };
   },[]);
 
@@ -107,40 +120,57 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
   async function speak(message:string, replyLanguage:string, reportError = true) {
     if(!message) return;
     const locale=speechLocale(replyLanguage);
+    stopAudio();
+    setAudioError("");
+    setManualPlayback(false);
     setAudioBusy(true);
-    window.speechSynthesis?.cancel();
-    audio.current?.pause();
+    const controller=new AbortController();
+    audioRequest.current=controller;
+    const unavailable=()=>{
+      if (reportError && active.current && !controller.signal.aborted)
+        setAudioError("Audio is unavailable right now. You can still read the reply.");
+    };
     try {
       if(token && service?.cloud_tts_languages.includes(replyLanguage)) {
         try {
           const response=await fetch("/api/udyam/voice/respond",{
-            method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
+            method:"POST",signal:controller.signal,headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
             body:JSON.stringify({text:message,language:replyLanguage}),
           });
-          if(response.ok) {
-            const url=URL.createObjectURL(await response.blob());
-            if(!active.current){URL.revokeObjectURL(url);return;}
-            const player=new Audio(url);
-            audio.current=player;
-            player.onended=()=>URL.revokeObjectURL(url);
-            player.onerror=()=>URL.revokeObjectURL(url);
-            try {await player.play();return;} catch { URL.revokeObjectURL(url); }
+          if(response.ok && response.headers.get("content-type")?.startsWith("audio/")) {
+            const clip=await response.blob();
+            if(!active.current || controller.signal.aborted) return;
+            const player=audio.current;
+            if(player && clip.size) {
+              audioUrl.current=URL.createObjectURL(clip);
+              player.src=audioUrl.current;
+              try {await player.play();return;}
+              catch(error) {
+                if(controller.signal.aborted || !active.current) return;
+                if(error instanceof DOMException && error.name==="NotAllowedError") {
+                  setManualPlayback(true);
+                  return;
+                }
+              }
+            }
           }
         } catch { /* Use an installed voice when the provider is unreachable. */ }
       }
-      if(!active.current || !("speechSynthesis" in window)) return;
+      if(!active.current || controller.signal.aborted) return;
+      if(!("speechSynthesis" in window)) {unavailable();return;}
       const voices=speechSynthesis.getVoices();
       const suitable=voices.find(v=>v.lang.toLowerCase()===locale.toLowerCase()) ??
         voices.find(v=>v.lang.split("-")[0]===locale.split("-")[0]);
       if(!suitable && replyLanguage!=="en") {
-        if(reportError) setError("This device has no installed speaking voice for the selected language.");
+        unavailable();
         return;
       }
       const utterance=new SpeechSynthesisUtterance(message);
       utterance.lang=locale;
       if(suitable) utterance.voice=suitable;
+      utterance.onerror=event=>{if(event.error!=="canceled" && event.error!=="interrupted") unavailable();};
       speechSynthesis.speak(utterance);
-    } finally {if(active.current) setAudioBusy(false);}
+    } finally {if(active.current && audioRequest.current===controller) setAudioBusy(false);}
   }
 
   async function send(message:string, fromVoice=false, translatedAudio=false, commandLanguage=language) {
@@ -151,15 +181,17 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
     try {
       const demoExample=demo && language!=="bn" && language!=="hi" ? examples.en[suggestions.indexOf(command)] : undefined;
       const result=await api<VoiceResult>(demo?"demo/voice/interpret":"voice/interpret",token,"POST",{
-        text:demoExample ?? command,language:commandLanguage,draft:draft ?? (productEntry?{intent:"product"}:undefined),
+        text:demoExample ?? command,language:commandLanguage,auto_language:autoDetect,draft:draft ?? (productEntry?{intent:"product"}:undefined),
         translated_audio:translatedAudio,pending_id:pending?.id,request_id:request.current.id,
       },data.shop.id);
       if(!active.current) return;
-      setTurns(current=>[...current,{speaker:"merchant",text:command,language:commandLanguage},
-        {speaker:"assistant",text:result.message,language:commandLanguage}]);
+      const replyLanguage=result.language ?? commandLanguage;
+      if(autoDetect) setDetectedLanguage(replyLanguage);
+      setTurns(current=>[...current,{speaker:"merchant",text:command,language:replyLanguage},
+        {speaker:"assistant",text:result.message,language:replyLanguage}]);
       setText("");setDraft(result.draft);setClarification(result.field);setAction(result.action||null);request.current=null;
       if(result.action?.status==="confirmed") onSaved();
-      if(fromVoice) void speak(result.message,commandLanguage,false);
+      if(fromVoice) void speak(result.message,replyLanguage,false);
     } catch(e) {if(active.current) setError((e as Error).message);}
     finally {if(active.current) setBusy(false);}
   }
@@ -176,8 +208,7 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
     if(listening || busy || !ready) return;
     setDetectedLanguage(null);
     setError("");
-    window.speechSynthesis?.cancel();
-    audio.current?.pause();
+    stopAudio();setManualPlayback(false);setAudioBusy(false);setAudioError("");
     if(cloud) {
       try {
         const captured=await navigator.mediaDevices.getUserMedia({audio:true});
@@ -257,7 +288,7 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
     finally{if(active.current)setBusy(false);}
   }
 
-  function submit(e:FormEvent) {e.preventDefault();void send(text,false,false,detectedLanguage ?? language);}
+  function submit(e:FormEvent) {e.preventDefault();void send(text,false,false,detectedLanguage ?? pinnedLanguage);}
   const languageLabel=languages.find(([id])=>id===(detectedLanguage ?? pinnedLanguage))?.[2];
   const inputLabel=cloud && autoDetect && !detectedLanguage ? t("Auto-detect") : languageLabel;
   const product=data.products[0]?.name;
@@ -265,7 +296,8 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
     :demo?suggestions.slice(1):[...(product?[stockCommand(language,product)]:[]),suggestions[2]];
   return <div className="voice-panel">
     <div className="voice-context"><span className="icon-chip green"><AudioLines size={20}/></span>
-      <div><b>{data.shop.name}</b><small aria-live="polite">{inputLabel} · {cloud?t("Cloud speech"):t("Browser speech")}</small></div>
+      <div><b>{data.shop.name}</b><small aria-live="polite">{inputLabel} · {cloud?t("Cloud speech"):t("Browser speech")}
+        {token&&Boolean(service?.cloud_tts_languages.length)&&` · ${t("AI-generated voice")}`}</small></div>
       {!demo&&<VoiceLanguagePicker value={voiceLanguage} disabled={listening||busy} onChange={next=>{setDetectedLanguage(null);onVoiceLanguage(next);}}/>}
     </div>
     <div className="conversation" ref={feed} aria-live="polite">
@@ -274,6 +306,8 @@ export default function VoicePanel({initial,autoStart,productEntry,data,token,de
       {turns.map((turn,i)=><div key={i} className={"bubble "+turn.speaker}><p dir="auto">{turn.text}</p>
         {turn.speaker==="assistant" && <button className="icon-button audio-button" disabled={audioBusy} onClick={()=>void speak(turn.text,turn.language)} aria-label={t("Read response aloud")}><Volume2 size={15}/></button>}</div>)}
     </div>
+    <audio ref={audio} className="voice-playback" controls hidden={!manualPlayback} aria-label={t("Read response aloud")} />
+    {audioError && <Notice>{t(audioError)}</Notice>}
     {error && <Notice>{t(error)}</Notice>}
     {pending && <><ActionSummary action={pending}/><div className="dialog-actions"><button className="secondary" onClick={()=>resolve("cancel")} disabled={busy}>{copy.cancel}</button>
       <button className="primary" disabled={busy} onClick={()=>resolve("confirm")}>{copy.confirm}</button></div></>}
