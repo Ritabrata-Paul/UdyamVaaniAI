@@ -43,3 +43,11 @@ npm.cmd --prefix frontend run dev -- --hostname 127.0.0.1 --port 3000
 ```
 
 For live shop sign-in outside Docker, set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in `frontend/.env.local` to the same project URL and publishable key as the backend. The migrations and demo account provisioning scripts use a separate private `.env.migrations` file containing `DATABASE_URL`.
+
+## Project team
+
+- [Ritabrata Paul](https://github.com/Ritabrata-Paul) — Lead contributor
+- [Srija Biswas](https://github.com/srijabiswas-01) — Contributor
+- [Payel Bag](https://github.com/payelbag23-code) — Contributor
+
+Meet the team on the [Developers page](https://udyamvaani-ai.vercel.app/developers).
