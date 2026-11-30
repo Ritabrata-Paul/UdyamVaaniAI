@@ -9,6 +9,7 @@ import {
   Settings as SettingsIcon, Store, Wallet, X,
 } from "lucide-react";
 import { api, dayLabel, loadWorkspace, supabase, type Dashboard, type Kind, type Service } from "../lib/data";
+import { hasAuthLinkError } from "../lib/auth-link";
 import { languages, speechLocale } from "../lib/languages";
 import { PortalLanguage, portalAlert, portalCopy, portalExamples, portalTranslator, stockCommand, usePortalTranslation } from "../lib/portal-i18n";
 import { Health, Hero, Metrics, SalesChart, Transactions } from "./dashboard";
@@ -17,7 +18,7 @@ import VoicePanel, { VoiceLanguagePicker } from "./voice-panel";
 
 type View = "overview"|"sales"|"stock"|"money"|"insights"|"settings";
 type Layer = "auth"|"welcome"|"entry"|"voice"|"alerts"|"help";
-type AuthMode = "in"|"up"|"forgot"|"reset";
+type AuthMode = "in"|"up"|"forgot"|"reset"|"resend";
 
 const groups = [
   {label:"workspace",links:[["overview",LayoutDashboard],["sales",ReceiptText],["stock",Package],["money",Wallet]]},
@@ -25,7 +26,9 @@ const groups = [
   {label:"system",links:[["settings",SettingsIcon]]},
 ] as const;
 
-const authTitles = {in:"Sign in",up:"Create your account",forgot:"Reset your password",reset:"Set a new password"};
+const authTitles = {
+  in:"Sign in",up:"Create your account",forgot:"Reset your password",reset:"Set a new password",resend:"Resend confirmation email",
+};
 
 function Dialog({ title, children, close, wide }: {title:string;children:ReactNode;close:()=>void;wide?:boolean}) {
   const { t }=usePortalTranslation();
@@ -40,24 +43,29 @@ function Dialog({ title, children, close, wide }: {title:string;children:ReactNo
   </dialog>;
 }
 
-function Auth({ mode,setMode,onAuthed }: {mode:AuthMode;setMode:(mode:AuthMode)=>void;onAuthed:()=>void}) {
+function Auth({ mode,setMode,onAuthed,linkError }: {mode:AuthMode;setMode:(mode:AuthMode)=>void;onAuthed:()=>void;linkError:string}) {
   const { t }=usePortalTranslation();
+  const [email,setEmail]=useState("");
   const [busy,setBusy]=useState(false);
   const [message,setMessage]=useState("");
-  const [error,setError]=useState("");
+  const [error,setError]=useState(linkError);
   function change(next:AuthMode){setMessage("");setError("");setMode(next);}
   async function auth(e:FormEvent<HTMLFormElement>){
     e.preventDefault();
     if(!supabase){setError("Supabase is not configured.");return;}
     const values=new FormData(e.currentTarget);
     const email=String(values.get("email")||"").trim(), password=String(values.get("password")||"");
-    const redirectTo=window.location.origin+"/";
+    const redirectTo=window.location.origin+"/workspace";
     setBusy(true);setMessage("");setError("");
     try{
       if(mode==="forgot"){
         const {error}=await supabase.auth.resetPasswordForEmail(email,{redirectTo});
         if(error)throw error;
         setMessage("Check your email for a password reset link.");
+      }else if(mode==="resend"){
+        const {error}=await supabase.auth.resend({type:"signup",email,options:{emailRedirectTo:redirectTo}});
+        if(error)throw error;
+        setMessage("If confirmation is still needed, check your email for a new link.");
       }else if(mode==="reset"){
         const {error}=await supabase.auth.updateUser({password});
         if(error)throw error;
@@ -83,12 +91,15 @@ function Auth({ mode,setMode,onAuthed }: {mode:AuthMode;setMode:(mode:AuthMode)=
   return <form className="form" onSubmit={auth}>
     {mode==="in" && <p className="form-note">{t("Sign in with your email to open your own shop workspace.")}</p>}
     {error&&<Notice>{t(error)}</Notice>}{message&&<div className="success-inline" role="status">{t(message)}</div>}
-    {mode!=="reset"&&<label>{t("Email")}<input autoComplete="email" name="email" type="email" placeholder="you@example.com" required/></label>}
-    {mode!=="forgot"&&<label>{t("Password")}<input autoComplete={mode==="in"?"current-password":"new-password"} name="password" type="password" minLength={mode==="in"?1:8} required/></label>}
+    {mode!=="reset"&&<label>{t("Email")}<input autoComplete="email" name="email" type="email" placeholder="you@example.com" value={email} onChange={e=>setEmail(e.target.value)} required/></label>}
+    {mode!=="forgot"&&mode!=="resend"&&<label>{t("Password")}<input autoComplete={mode==="in"?"current-password":"new-password"} name="password" type="password" minLength={mode==="in"?1:8} required/></label>}
     <button className="primary" disabled={busy}>{busy?t("Please wait…"):mode==="forgot"?t("Send reset link"):t(authTitles[mode])}</button>
-    {mode==="in"?<div className="inline-actions auth-links"><button type="button" className="text-button" onClick={()=>change("up")}>{t("Create an account")}</button>
-      <button type="button" className="text-button" onClick={()=>change("forgot")}>{t("Forgot password?")}</button></div>
-      :mode!=="reset"&&<button type="button" className="text-button" onClick={()=>change("in")}>{t("Back to sign in")}</button>}
+    {mode!=="reset"&&<div className="inline-actions auth-links">
+      {mode==="in"?<><button type="button" className="text-button" disabled={busy} onClick={()=>change("up")}>{t("Create an account")}</button>
+        <button type="button" className="text-button" disabled={busy} onClick={()=>change("forgot")}>{t("Forgot password?")}</button></>
+        :<button type="button" className="text-button" disabled={busy} onClick={()=>change("in")}>{t("Back to sign in")}</button>}
+      {(mode==="in"||mode==="up")&&<button type="button" className="text-button" disabled={busy} onClick={()=>change("resend")}>{t("Resend confirmation email")}</button>}
+    </div>}
   </form>;
 }
 
@@ -120,6 +131,7 @@ export default function Workspace({ demo = false }: {demo?:boolean}) {
   const [menu,setMenu]=useState(false);
   const [session,setSession]=useState<Session|null>(null);
   const [authMode,setAuthMode]=useState<AuthMode>("in");
+  const [authLinkError,setAuthLinkError]=useState("");
   const [demoData,setDemoData]=useState<Dashboard|null>(null);
   const [live,setLive]=useState<Dashboard|null>(null);
   const [initializing,setInitializing]=useState(!demo);
@@ -154,6 +166,11 @@ export default function Workspace({ demo = false }: {demo?:boolean}) {
     restore();window.addEventListener("hashchange",restore);
     if("serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js").catch(()=>{});
     const opensSignIn=new URLSearchParams(location.search).get("sign-in")==="1";
+    if(!demo && supabase && hasAuthLinkError(location.search,location.hash)){
+      setAuthLinkError("This email link is invalid or has expired. Sign in or request a fresh link.");
+      setLayer("auth");
+      history.replaceState(history.state,"",location.pathname);
+    }
     const subscription=demo?undefined:supabase?.auth.onAuthStateChange((event,next)=>{
       if(activeUser.current!==next?.user.id){
         activeUser.current=next?.user.id;
@@ -217,7 +234,7 @@ export default function Workspace({ demo = false }: {demo?:boolean}) {
     setVoiceLanguage(next);localStorage.setItem("udyam-voice-language",next);
   }
 
-  function openAuth(){setAuthMode("in");setLayer("auth");}
+  function openAuth(){setAuthLinkError("");setAuthMode("in");setLayer("auth");}
   function openSetup(){setLayer("welcome");}
   function openVoice(initial="",autoStart=false,productEntry=false){setVoice({initial,autoStart,productEntry});setLayer("voice");}
   function openEntry(kind:Kind,party?:string){setEntry({kind,party});setLayer("entry");}
@@ -330,7 +347,7 @@ export default function Workspace({ demo = false }: {demo?:boolean}) {
     </div>
     {notice&&<div className="toast" role="status">{t(notice)}</div>}
     {layer&&<Dialog key={layer} title={titles[layer]} close={()=>setLayer(null)} wide={layer==="voice"}>
-      {layer==="auth"&&<Auth mode={authMode} setMode={setAuthMode} onAuthed={onAuth}/>}
+      {layer==="auth"&&<Auth mode={authMode} setMode={setAuthMode} onAuthed={onAuth} linkError={authLinkError}/>}
       {layer==="welcome"&&token&&<Onboarding token={token} onCreated={result=>{setLive(result);setLayer(null);setNeedsShop(false);setError("");setNotice("Your shop is ready.");}}/>}
       {layer==="entry"&&data&&token&&<EntryForm data={data} token={token} starting={entry.kind} initialParty={entry.party} onSaved={saved} onClose={()=>setLayer(null)}/>}
       {layer==="voice"&&data&&<VoicePanel data={data} token={token} demo={demo} language={language} voiceLanguage={voiceLanguage}

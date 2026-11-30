@@ -29,6 +29,35 @@ try {
   await expect(page.getByRole("navigation")).toHaveCount(0);
   await expect(page.getByRole("button",{name:"Sign in",exact:true})).toHaveCount(1);
   await expect(page.locator('a[href^="/demo"]')).toHaveCount(0);
+
+  const authPage = await browser.newPage({viewport:{width:390,height:844}});
+  const redirects = new Map();
+  await authPage.route(/\/auth\/v1\/(signup|resend|recover)\b/, async route=>{
+    const url = new URL(route.request().url());
+    redirects.set(url.pathname.split("/").at(-1),url.searchParams.get("redirect_to"));
+    await route.fulfill({json:{id:"auth-link-test",email:"owner@example.com",app_metadata:{},user_metadata:{}}});
+  });
+  await authPage.goto(new URL("/#error=access_denied&error_code=otp_expired",base).href,{waitUntil:"domcontentloaded"});
+  await expect(authPage).toHaveURL(new URL("/workspace",base).href);
+  const authDialog = authPage.getByRole("dialog");
+  await expect(authDialog.getByText(/This email link is invalid or has expired/)).toBeVisible();
+  await authDialog.getByRole("button",{name:"Create an account"}).click();
+  await authDialog.getByLabel("Email").fill("owner@example.com");
+  await authDialog.getByLabel("Password").fill("temporary-test-password");
+  await authDialog.getByRole("button",{name:"Create your account"}).click();
+  await expect(authDialog.getByText("Check your email to confirm your account, then sign in.")).toBeVisible();
+  await authDialog.getByRole("button",{name:"Resend confirmation email"}).click();
+  await expect(authDialog.getByLabel("Email")).toHaveValue("owner@example.com");
+  await authDialog.getByRole("button",{name:"Resend confirmation email"}).click();
+  await expect(authDialog.getByText("If confirmation is still needed, check your email for a new link.")).toBeVisible();
+  await authDialog.getByRole("button",{name:"Back to sign in"}).click();
+  await authDialog.getByRole("button",{name:"Forgot password?"}).click();
+  await authDialog.getByRole("button",{name:"Send reset link"}).click();
+  await expect(authDialog.getByText("Check your email for a password reset link.")).toBeVisible();
+  for(const name of ["signup","resend","recover"])expect(redirects.get(name)).toBe(new URL("/workspace",base).href);
+  await authPage.close();
+  console.log("Expired email links, signup, resend and password reset redirects passed.");
+
   await page.getByRole("link",{name:"UdyamVaani AI"}).click();
   await demoLink.click();
   await expect(page).toHaveURL(/\/demo$/);

@@ -18,6 +18,8 @@ Open [UdyamVaani AI](http://localhost:3000) and select **Open the demo**. Choose
 
 Copy `.env.example` to `.env` to configure integrations. `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` enable shop sign-in and persistent records once the Supabase migrations have been applied. `OPENAI_API_KEY` and `SARVAM_API_KEY` enable server-side voice features. Keep private keys in the backend environment.
 
+For hosted email confirmation and password resets, set the Supabase Auth **Site URL** to the app's public origin and allow its `/workspace` URL under **Redirect URLs**.
+
 `DEMO_MERCHANT_EMAIL` and `DEMO_MERCHANT_PASSWORD` optionally enable one-click sign-in at `/demo/accounts`. Set them to the read-only demo merchant account. Visitors can view these details on that page.
 
 In a signed-in shop, open **Inventory → Add product**. Say the product name, opening stock with its unit, buying cost, and selling price per unit. For example, say “Add product Basmati rice, opening stock 25 kg, cost ₹45, selling price ₹60.” Answer any follow-up questions, then review and confirm. **Enter manually** opens the product form.
