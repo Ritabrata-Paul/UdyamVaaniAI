@@ -261,6 +261,11 @@
     "{product} running low": "{product} কম হৈ আহিছে"
   },
   "bn": {
+    "Actions": "করণীয়",
+    "Remove": "সরান",
+    "Remove {name}": "{name} সরান",
+    "Remove {name} from inventory? Past transactions will be kept.": "মজুত থেকে {name} সরাবেন? আগের লেনদেনের হিসাব থাকবে।",
+    "Product removed from inventory.": "মজুত থেকে পণ্যটি সরানো হয়েছে।",
     "About UdyamVaani": "উদ্যমবাণী সম্পর্কে",
     "About the project": "প্রোজেক্ট সম্পর্কে",
     "Account": "অ্যাকাউন্ট",
@@ -1307,6 +1312,11 @@
     "{product} running low": "{product} ઓછું ચાલી રહ્યું છે"
   },
   "hi": {
+    "Actions": "विकल्प",
+    "Remove": "हटाएँ",
+    "Remove {name}": "{name} हटाएँ",
+    "Remove {name} from inventory? Past transactions will be kept.": "स्टॉक से {name} हटाएँ? पिछले लेन-देन का रिकॉर्ड बना रहेगा।",
+    "Product removed from inventory.": "सामान स्टॉक से हटा दिया गया है।",
     "About UdyamVaani": "उद्यमवाणी के बारे में",
     "About the project": "परियोजना के बारे में",
     "Account": "खाता",

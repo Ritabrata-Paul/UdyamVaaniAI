@@ -239,6 +239,24 @@ def test_supabase_confirmation_is_atomic_idempotent_and_isolated():
             assert dashboard()["cash"] == after["cash"] + 150
             with pytest.raises(psycopg.errors.InsufficientPrivilege), db.transaction():
                 db.execute("select public.uv_resolve(%s,true,%s)",(action_id,legacy_shop))
+            pending = propose(uuid4(), fields)
+            login(outsider)
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), db.transaction():
+                db.execute("select public.uv_remove_product(%s,%s)", (after["shop"]["id"], rice["id"]))
+            login(owner)
+            before_removal = dashboard()
+            for _ in range(2):
+                db.execute("select public.uv_remove_product(%s,%s)", (before_removal["shop"]["id"], rice["id"]))
+            removed = dashboard()
+            assert not removed["products"]
+            for key in ("entries", "cash", "balances", "daily"):
+                assert removed[key] == before_removal[key]
+            with pytest.raises(psycopg.errors.InvalidParameterValue), db.transaction():
+                resolve(pending["id"])
+            replacement = propose(uuid4(), dict(
+                kind="product", label="Rice", unit="kg", quantity=1, unit_price=50, unit_cost=37, threshold=0))
+            resolve(replacement["id"])
+            assert dashboard()["products"][0]["id"] != rice["id"]
         finally:
             db.rollback()
 

@@ -368,7 +368,13 @@ export default function Workspace({ demo = false }: {demo?:boolean}) {
             <Transactions entries={data.entries.slice(0,5)} copy={copy} onAll={()=>show("sales")} onEdit={token?row=>editRecord({kind:"transaction",row}):undefined}/>
           </div>}
           {view==="sales"&&<AllTransactions data={data} onAdd={demo?undefined:()=>add()} onEdit={token?editRecord:undefined}/>}
-          {view==="stock"&&<Inventory data={data} onAdd={demo?undefined:add} onEdit={token?editRecord:undefined}/>}
+          {view==="stock"&&<Inventory data={data} onAdd={demo?undefined:add} onEdit={token?editRecord:undefined}
+            onRemove={token && !demo ? async product=>{
+              await api("business/products/"+product.id,token,"DELETE",undefined,data.shop.id);
+              setLive(current=>current?.shop.id===data.shop.id ? {...current,products:current.products.filter(p=>p.id!==product.id)} : current);
+              setReload(n=>n+1);
+              setNotice("Product removed from inventory.");
+            } : undefined}/>}
           {view==="money"&&<Credit data={data} onAdd={demo?undefined:add} onEdit={token?editRecord:undefined}/>}
           {view==="insights"&&<Insights key={data.shop.id} data={data} token={token} demo={demo}/>}
         </> : needsShop ? setupPrompt

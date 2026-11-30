@@ -41,7 +41,7 @@ app = FastAPI(title="UdyamVaani AI", version="1.0", lifespan=lifespan, openapi_u
 app.add_middleware(
     CORSMiddleware,
     allow_origins=os.getenv("FRONTEND_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(","),
-    allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-Udyam-Shop"],
 )
 
@@ -233,6 +233,11 @@ async def prepare(body: Proposal, request: Request, token: Token):
         details = body.action.model_dump(include={"unit_cost", "threshold", "lead_days", "aliases"}, exclude_none=True)
         result["summary"].update(details)
     return {**result, "input": body.action}
+
+
+@app.delete(API + "/business/products/{product_id}")
+async def remove_product(product_id: UUID, request: Request, token: Token):
+    return await rpc(request, token, "remove_product", p_shop=selected_shop(request), p_id=str(product_id))
 
 
 @app.patch(API + "/business/records/{kind}/{record_id}")

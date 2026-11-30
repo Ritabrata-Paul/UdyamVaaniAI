@@ -197,10 +197,20 @@ export function AllTransactions({ data, onAdd, onEdit }: {data:Dashboard;onAdd?:
   </div>;
 }
 
-export function Inventory({ data, onAdd, onEdit }: {data:Dashboard;onAdd?:(kind:Kind)=>void;onEdit?:(record:EditableRecord)=>void}) {
+export function Inventory({ data, onAdd, onEdit, onRemove }: {data:Dashboard;onAdd?:(kind:Kind)=>void;onEdit?:(record:EditableRecord)=>void;onRemove?:(product:Product)=>Promise<void>}) {
   const { t }=usePortalTranslation();
   const [query,setQuery]=useState("");
   const [low,setLow]=useState(false);
+  const [removing,setRemoving]=useState(false);
+  const [error,setError]=useState("");
+  async function remove(product:Product) {
+    if (!onRemove || removing || !window.confirm(t("Remove {name} from inventory? Past transactions will be kept.", {name:product.name}))) return;
+    setRemoving(true);
+    setError("");
+    try { await onRemove(product); }
+    catch (error) { setError((error as Error).message); }
+    finally { setRemoving(false); }
+  }
   const items=data.products.filter(p=>(!low||p.low)&&[p.name,...p.aliases].some(n=>n.toLowerCase().includes(query.trim().toLowerCase())));
   return <div className="page-stack">
     <div className="page-title"><div><h1>{t("Inventory")}</h1><p>{t("Track current stock and see which products need a reorder.")}</p></div>
@@ -208,11 +218,14 @@ export function Inventory({ data, onAdd, onEdit }: {data:Dashboard;onAdd?:(kind:
     <div className="tool-row"><label className="search"><Search size={17}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder={t("Search products")} aria-label={t("Search products")}/></label>
       <button className={low?"primary":"secondary"} aria-pressed={low} onClick={()=>setLow(!low)}>{t("Low stock")}</button></div>
     <section className="card">
-      {items.length ? <div className="table-scroll"><table><thead><tr><th>{t("Product")}</th><th>{t("On hand")}</th><th>{t("Selling price per unit (₹)")}</th><th>{t("Reorder point")}</th><th>{t("Status")}</th>{onEdit&&<th>{t("Edit")}</th>}</tr></thead>
+      {error && <Notice>{t(error)}</Notice>}
+      {items.length ? <div className="table-scroll"><table><thead><tr><th>{t("Product")}</th><th>{t("On hand")}</th><th>{t("Selling price per unit (₹)")}</th><th>{t("Reorder point")}</th><th>{t("Status")}</th>{onEdit&&<th>{t("Actions")}</th>}</tr></thead>
       <tbody>{items.map(p=><tr key={p.id}><td><div className="table-leading"><span className="icon-chip green"><Package size={17}/></span><div><b>{p.name}</b>{p.note&&<small>{p.note}</small>}</div></div></td>
         <td>{p.stock} {p.unit}</td><td>{currency(p.price,true)} / {p.unit}</td><td>{p.reorder_point} {p.unit}</td>
         <td><span className={"pill "+(p.low?"amber":"green")}>{p.low?t("Low stock"):t("In stock")}</span></td>
-        {onEdit&&<td><button className="text-button" onClick={()=>onEdit({kind:"product",row:p})}>{t("Edit product")}</button></td>}</tr>)}</tbody></table></div>
+        {onEdit&&<td><div className="inline-actions"><button className="text-button" onClick={()=>onEdit({kind:"product",row:p})}>{t("Edit product")}</button>
+          {onRemove&&<button className="text-button" disabled={removing} aria-label={t("Remove {name}", {name:p.name})} onClick={()=>void remove(p)}>{t("Remove")}</button>}
+        </div></td>}</tr>)}</tbody></table></div>
       : <div className="empty"><Package size={30}/><p>{t("No products to show.")}</p></div>}
     </section>
   </div>;
