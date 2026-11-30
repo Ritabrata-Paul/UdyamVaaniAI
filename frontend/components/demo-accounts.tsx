@@ -4,7 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
 import Link from "next/link";
 import { AudioLines, LogOut, Package, ReceiptText, ShieldCheck, Store, UsersRound } from "lucide-react";
-import { api, getDemoAuth } from "../lib/data";
+import { getDemoAuth, loadWorkspace, supabase } from "../lib/data";
 import { Notice } from "./operations";
 
 type DemoRole = "admin" | "merchant";
@@ -43,7 +43,7 @@ function AdminPanel({data}: {data:AdminOverview}) {
   </div>;
 }
 
-export default function DemoAccounts() {
+export default function DemoAccounts({merchant}: {merchant?:{email:string;password:string}}) {
   const [session,setSession]=useState<Session|null>(null);
   const [initializing,setInitializing]=useState(true);
   const [access,setAccess]=useState<{token:string;role:DemoRole;admin?:AdminOverview}>();
@@ -63,28 +63,32 @@ export default function DemoAccounts() {
 
   useEffect(()=>{
     if(!token)return;
-    let alive=true;
+    const controller=new AbortController();
+    const {signal}=controller;
     async function resolveAccount(accessToken:string) {
-      const {role}=await api<{role:DemoRole}>("demo/session",accessToken);
-      const admin=role==="admin"?await api<AdminOverview>("demo/admin",accessToken):undefined;
-      if(alive)setAccess({token:accessToken,role,admin});
+      const {role}=await loadWorkspace<{role:DemoRole}>("demo/session",signal,accessToken);
+      const admin=role==="admin"?await loadWorkspace<AdminOverview>("demo/admin",signal,accessToken):undefined;
+      if(!signal.aborted)setAccess({token:accessToken,role,admin});
     }
-    resolveAccount(token).catch(e=>{if(alive)setError((e as Error).message);});
-    return ()=>{alive=false;};
+    resolveAccount(token).catch(e=>{if(!signal.aborted)setError((e as Error).message);});
+    return ()=>controller.abort();
   },[token]);
 
-  async function signIn(event:FormEvent<HTMLFormElement>) {
-    event.preventDefault();setError("");setBusy(true);
-    const form=new FormData(event.currentTarget);
+  async function signIn(email:string,password:string) {
+    setError("");setBusy(true);
     try {
       const client=getDemoAuth();
       if(!client)throw new Error("Demo sign-in is unavailable.");
-      const {error:loginError}=await client.auth.signInWithPassword({
-        email:String(form.get("email") || "").trim(),password:String(form.get("password") || ""),
-      });
+      const {error:loginError}=await client.auth.signInWithPassword({email,password});
       if(loginError)throw loginError;
     }catch(e){setError((e as Error).message);}
     finally{setBusy(false);}
+  }
+
+  function submitCredentials(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form=new FormData(event.currentTarget);
+    void signIn(String(form.get("email") || "").trim(),String(form.get("password") || ""));
   }
 
   async function signOut() {
@@ -93,7 +97,7 @@ export default function DemoAccounts() {
     setAccess(undefined);setError("");
   }
 
-  return <main className="about">
+  return <main className="about demo-accounts">
     <header>
       <Link className="brand" href="/"><span className="brand-icon"><AudioLines size={24}/></span>
         <span><b>UdyamVaani<span className="brand-ai"> AI</span></b></span></Link>
@@ -112,12 +116,23 @@ export default function DemoAccounts() {
       </section>:<section className="card access-panel">
         <span className="icon-chip green"><ShieldCheck size={20}/></span>
         <h1>Demo sign-in</h1>
-        <p>Use the demo credentials for the admin or merchant account.</p>
-        <form className="form" onSubmit={signIn}>
-          <label>Email<input name="email" type="email" autoComplete="username" required/></label>
-          <label>Password<input name="password" type="password" autoComplete="current-password" required/></label>
-          <button className="primary" disabled={busy}>{busy?"Signing in…":"Sign in"}</button>
-        </form>
+        {supabase?<>
+          {merchant&&<div className="demo-credentials">
+            <p>Use the public merchant account to explore the sample shop.</p>
+            <button className="primary" disabled={busy} onClick={()=>void signIn(merchant.email,merchant.password)}>
+              <Store size={16} aria-hidden="true" />{busy?"Signing in…":"Continue as demo merchant"}
+            </button>
+            <details><summary>View demo email and password</summary>
+              <dl><dt>Email</dt><dd><code>{merchant.email}</code></dd><dt>Password</dt><dd><code>{merchant.password}</code></dd></dl>
+            </details>
+          </div>}
+          <form className="form" onSubmit={submitCredentials}>
+            <label>Email<input name="email" type="email" autoComplete="username" required/></label>
+            <label>Password<input name="password" type="password" autoComplete="current-password" required/></label>
+            <button className={merchant?"secondary":"primary"} disabled={busy}>{busy?"Signing in…":"Sign in"}</button>
+          </form>
+        </>:<><p>Demo account sign-in is unavailable. You can still explore the sample shop.</p>
+          <div><Link className="primary" href="/demo">Open sample shop</Link></div></>}
       </section>}
   </main>;
 }

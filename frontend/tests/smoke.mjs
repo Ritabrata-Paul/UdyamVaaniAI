@@ -4,11 +4,20 @@ const base = process.env.UDYAM_TEST_URL || "http://127.0.0.1:3000";
 const browser = await chromium.launch({ channel: process.env.UDYAM_BROWSER || "chrome" });
 try {
   const page = await browser.newPage({ viewport:{width:1440,height:960} });
+  const demoLink = page.getByRole("main").getByRole("link",{name:"Try the demo",exact:true});
   await page.goto(base, {waitUntil:"domcontentloaded"});
   await expect(page.getByRole("heading",{name:"Run your shop in your own language."})).toBeVisible();
   await expect(page.getByRole("heading",{name:"Your shop at a glance"})).toHaveCount(0);
-  await expect(page.locator('a[href="/demo"]')).toHaveCount(1);
-  await expect(page.getByRole("contentinfo").getByRole("link",{name:"Try the demo"})).toBeVisible();
+  await expect(demoLink).toHaveAttribute("href","/demo");
+  const footer = page.getByRole("contentinfo");
+  await expect(footer.getByRole("link",{name:"Sample shop"})).toHaveAttribute("href","/demo");
+  await footer.getByRole("link",{name:"Developers"}).click();
+  await expect(page.getByRole("heading",{name:"Ritabrata Paul"})).toBeVisible();
+  await expect(page.getByRole("link",{name:"Ritabrata Paul on GitHub"})).toHaveAttribute("href","https://github.com/Ritabrata-Paul");
+  await expect(page.getByRole("link",{name:"Srija Biswas on GitHub"})).toHaveAttribute("href","https://github.com/srijabiswas-01");
+  await expect(page.getByRole("link",{name:"Payel Bag on GitHub"})).toHaveAttribute("href","https://github.com/payelbag23-code");
+  await page.getByRole("banner").getByRole("link",{name:"UdyamVaani AI home"}).click();
+  await expect(page).toHaveURL(new URL("/",base).href);
   await page.getByRole("link",{name:"Sign in",exact:true}).click();
   await expect(page.getByRole("dialog",{name:"Sign in"})).toBeVisible();
   await page.goBack();
@@ -21,7 +30,7 @@ try {
   await expect(page.getByRole("button",{name:"Sign in",exact:true})).toHaveCount(1);
   await expect(page.locator('a[href^="/demo"]')).toHaveCount(0);
   await page.getByRole("link",{name:"UdyamVaani AI"}).click();
-  await page.getByRole("link",{name:"Try the demo"}).click();
+  await demoLink.click();
   await expect(page).toHaveURL(/\/demo$/);
   await expect(page.getByText("Sample data · Read-only")).toBeVisible();
   await expect(page.getByRole("heading",{name:"Your shop at a glance"})).toBeVisible();
@@ -39,7 +48,7 @@ try {
   await expect(page.getByText("Lowest balance with purchase")).toBeVisible();
   await page.getByRole("link",{name:"UdyamVaani AI",exact:true}).click();
   await expect(page).toHaveURL(new URL("/",base).href);
-  await page.getByRole("link",{name:"Try the demo"}).click();
+  await demoLink.click();
 
   const localePage = await browser.newPage({viewport:{width:1440,height:960}});
   await localePage.goto(base+"/workspace#money",{waitUntil:"domcontentloaded"});
@@ -74,6 +83,21 @@ try {
   await mobile.getByRole("button",{name:"Inventory",exact:true}).click();
   await expect(mobile.getByRole("heading",{name:"Inventory",exact:true})).toBeVisible();
   await expect(mobile.evaluate(()=>document.documentElement.scrollWidth)).resolves.toBe(390);
+
+  if (process.env.UDYAM_TEST_MERCHANT_DEMO === "1") {
+    const merchantPage = await browser.newPage({viewport:{width:390,height:844}});
+    await merchantPage.goto(base,{waitUntil:"domcontentloaded"});
+    await merchantPage.getByRole("main").getByRole("link",{name:"Merchant demo sign-in"}).click();
+    await merchantPage.getByText("View demo email and password",{exact:true}).click();
+    await expect(merchantPage.locator(".demo-credentials code")).toHaveCount(2);
+    await expect(merchantPage.evaluate(()=>document.documentElement.scrollWidth)).resolves.toBe(390);
+    await merchantPage.getByRole("button",{name:"Continue as demo merchant"}).click();
+    await expect(merchantPage.getByRole("heading",{name:"Demo merchant"})).toBeVisible({timeout:80_000});
+    await merchantPage.getByRole("link",{name:"Open merchant demo"}).click();
+    await expect(merchantPage.getByText("Sample data · Read-only")).toBeVisible();
+    await merchantPage.close();
+    console.log("Public merchant demo sign-in and read-only sample shop passed.");
+  }
   await mobile.getByRole("combobox").selectOption("ur");
   await expect(mobile.locator(".app-shell")).toHaveAttribute("dir","rtl");
   await mobile.locator(".mobile-menu").click();

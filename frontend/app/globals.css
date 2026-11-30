@@ -52,6 +52,14 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 .finance-cards.demo-admin-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
 .access-panel{display:grid;gap:12px;max-width:490px;margin:clamp(12px,9vw,98px) auto;padding:clamp(18px,4vw,34px)}
 .access-panel p{color:var(--muted)}
+.demo-accounts>header{flex-wrap:wrap}
+.demo-credentials{display:grid;justify-items:start;gap:10px;padding:14px;border-radius:12px;background:var(--soft);border:1px solid var(--line)}
+.demo-credentials button{white-space:normal}
+.demo-credentials details{max-width:100%;font-size:.9rem}
+.demo-credentials summary{cursor:pointer;font-weight:700;color:var(--forest)}
+.demo-credentials dl{display:grid;gap:3px;margin:8px 0 0}
+.demo-credentials dt{font-weight:700}
+.demo-credentials dd{margin:0 0 5px;overflow-wrap:anywhere;user-select:all}
 .pill.neutral{background:#eff3f0;color:#4c5f53}
 .icon-button{border-radius:9px;min-width:38px;min-height:38px;border:0;background:transparent;display:inline-grid;place-items:center;color:#385347;position:relative;flex:none;padding:0}
 .bell i{position:absolute;width:7px;height:7px;background:#d88b43;border:1px solid white;border-radius:50%;top:8px;right:9px}
